@@ -1,0 +1,29 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# Node / Tauri UI
+node_modules/
+crates/apm-ui/frontend/dist/
+
+# Secrets & Runtime Data
+.env
+.env_gateway
+data/
+data_dev/
+exports/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.pqbak
+*.pqvault
+*.pem
+*.key
+drive_token.json
+credentials.json
+
+# OS
+.DS_Store
+Thumbs.db

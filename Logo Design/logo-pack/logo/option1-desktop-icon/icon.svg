@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">Post-quantum password manager icon</title>
+  <defs>
+    <linearGradient id="tileLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1B1F29"/><stop offset="0.55" stop-color="#13161D"/><stop offset="1" stop-color="#101319"/>
+    </linearGradient>
+    <linearGradient id="emL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34D399"/><stop offset="0.5" stop-color="#10B981"/><stop offset="1" stop-color="#0B9468"/></linearGradient>
+    <linearGradient id="emR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14B882"/><stop offset="0.5" stop-color="#0C9F70"/><stop offset="1" stop-color="#087552"/></linearGradient>
+    <linearGradient id="ptL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECEEF2"/></linearGradient>
+    <linearGradient id="ptR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D9DDE5"/><stop offset="1" stop-color="#BFC5D0"/></linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#0D0F14"/>
+  <rect x="12.5" y="12.5" width="231" height="231" rx="56" fill="url(#tileLight)" stroke="#262B36" stroke-width="1"/>
+  <g id="emblem">
+    <path d="M123.50 211.40 L51.79 170.00 L51.79 82.00 L123.50 40.60 Z" fill="url(#emL)"/>
+    <path d="M132.50 40.60 L204.21 82.00 L204.21 170.00 L132.50 211.40 Z" fill="url(#emR)"/>
+    <path d="M123.50 181.40 L77.77 155.00 L77.77 97.00 L123.50 70.60 Z" fill="url(#ptL)"/>
+    <path d="M132.50 70.60 L178.23 97.00 L178.23 155.00 L132.50 181.40 Z" fill="url(#ptR)"/>
+    <path d="M115.47 119.25 A15 15 0 1 1 140.53 119.25 L143.00 158.00 L113.00 158.00 Z" fill="#13161D" transform="translate(0 0)"/>
+  </g>
+</svg>

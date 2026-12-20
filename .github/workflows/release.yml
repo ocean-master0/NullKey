@@ -1,0 +1,56 @@
+name: Release NullKey
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+          cache-dependency-path: crates/apm-ui/frontend/package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Install & build frontend
+        working-directory: crates/apm-ui/frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Prepare Tauri updater build override
+        shell: pwsh
+        run: |
+          Set-Content -Path "$env:RUNNER_TEMP\tauri-override.json" -Value '{"build":{"beforeBuildCommand":""}}' -Encoding UTF8
+
+      - name: Build, sign, and publish NullKey NSIS release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: crates/apm-ui
+          tagName: v__VERSION__
+          releaseName: "NullKey v__VERSION__"
+          releaseBody: "See release notes and SHA-256 verification inside NullKey updater metadata (`latest.json`)."
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis --config "${{ runner.temp }}\tauri-override.json"

@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "launcher",
+  "description": "Least-privilege capability for NullKey Quick Launcher floating window",
+  "windows": ["launcher"],
+  "permissions": [
+    "core:default"
+  ]
+}

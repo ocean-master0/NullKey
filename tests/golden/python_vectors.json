@@ -1,0 +1,113 @@
+{
+  "master_password": "correct horse battery staple",
+  "salt_hex": "30313233343536373839616263646566",
+  "pepper_hex": "5050505050505050505050505050505050505050505050505050505050505050",
+  "pbkdf2_iterations": 600000,
+  "derived_keys": {
+    "master_key_hex": "6c4a646aad10d067add5fb79d9078a16da83d50f81670a8e7593b249e6d94936",
+    "key_2fa_hex": "b10e3a433234377157937e594a9f17fd37fab5bf4bed2a1376f2e3b7cf1c24e8",
+    "pepper_hmac_hex": "e77ee7bf97f536710f8d069e447b42560e5ae81f690c53d55b3b92637c394290",
+    "field_website_hex": "194e4ec74cb1f2c131f5bde5ba70b85f5690fd17dddff595294a06b74582b652",
+    "field_username_hex": "a241664059e6adc6ac2e2d3b9c35bbb9ab941bb6a61333e5d0f60e524905be99",
+    "field_notes_hex": "d8bcd607d76380f1e86907e628ef8ce3ee5969375af9dc8489e16bddb17cf9ed",
+    "field_note_title_hex": "8c274a9669bdb5f794afe583fef1e3c1c7c0c06c2f16da71edd23fe204c7e1f7",
+    "field_note_content_hex": "bb3c29a2a6405f6c0ece61fdef38b039a826dc383933a75b22dfdb7b4429f16e"
+  },
+  "argon2id_phc_b64": "JGFyZ29uMmlkJHY9MTkkbT02NTUzNix0PTMscD00JFZPaTY2MDBMTzB6ZzFDYnh6SldkbHckSXl0SDc3cWU1Nm96S0dxVlV6VDNhWU9SYVZVZU5aZmIrd0hKZkdqbmJQYw==",
+  "ciphertexts": {
+    "v1_password_plaintext": "S3cur3!Vault#Pass99",
+    "v1_password_b64": "AQ95RcARqlbQrvBP912EvG/hupmPfxM3zE1seWBZMq8UP5zmQFMxipg65Q0glI22",
+    "fernet_password_plaintext": "LegacyFernet!23",
+    "fernet_password_token": "gAAAAABrHM3p6yoLDqwEhb2VLHIVga49AOGYMVWgMIF0_aNp4276xxVG5iea4kDzbYYJcMK5amGMD1fXdbYCituonp4frzPgtg==",
+    "v2_website_plaintext": "github.com",
+    "v2_website_det_b64": "ApNJpprrLzqx1Vg+j+J/eMkxc/Uc1iNvmFUdhy3uGWH+iNQF2VuG",
+    "v2_username_plaintext": "aarav@example.com",
+    "v2_username_rand_b64": "AgdrBli9J2HJfT+6qBRK1PnpBZO+pooOqCu/WJ56Wq264vZKYyDvRnJKtLQBUQ==",
+    "v2_notes_plaintext": "Primary developer account — 2FA enabled",
+    "v2_notes_rand_b64": "Akk1yUg+BUyiqEN46yje/O9N63905ZxDNtLTnx2R2qg/TgS5rE6+dgqYrEv85Xnj5hhbuxuZj8ULDUJwVx7wbG6U4gITHw==",
+    "v2_note_title_plaintext": "WiFi Home",
+    "v2_note_title_det_b64": "AlVNGgQvXRxs8rvO7j6V7kGiDR3DkbZ2j/Im/z75u2jpZ7gvbf4=",
+    "v2_note_content_plaintext": "SSID: HomeNet\nPass: WiFi-Pass-9876!",
+    "v2_note_content_rand_b64": "AmSrTq69KzvFxgtN/s+1svsSUM/JMZ64fGqzZc+dy7AZCOpZvfESFr+ZJXx0mmRarxj/ZQkU06YAfsomqUrV0A==",
+    "file_password": "export-pass-123",
+    "file_plaintext": "Exported secret line 1\nLine 2: unicode päss",
+    "file_encrypted_b64": "AYGjDV+PP4ONjJgwURGz/AE8tQUwk3jCjHY2KpRdkn7jCLW4ETokwRLDJlS5di1iaDRwA6Z8hPUaRIVVVNvKYXvpg5rderqwXdhwwkLyIiuDuFKAx8tlxj0=",
+    "twofa_plaintext": "JBSWY3DPEHPK3PXP",
+    "twofa_encrypted_b64": "AdqQPqE050ZZNyFWniDgc1zWbFwIjmDVr6FMCXFAWwlPlnx/M+4dmfX3rgVK"
+  },
+  "password_strength_vectors": [
+    {
+      "password": "",
+      "score": 0
+    },
+    {
+      "password": "abc",
+      "score": 18
+    },
+    {
+      "password": "12345678",
+      "score": 20
+    },
+    {
+      "password": "password123",
+      "score": 18
+    },
+    {
+      "password": "qwertyuiop99",
+      "score": 42
+    },
+    {
+      "password": "Aa111111",
+      "score": 25
+    },
+    {
+      "password": "CorrectHorse99",
+      "score": 62
+    },
+    {
+      "password": "Xk9!mP4$vR7&wQ2*",
+      "score": 91
+    },
+    {
+      "password": "pässwörd 密码 ",
+      "score": 54
+    },
+    {
+      "password": "AAAAAAAAAAAAAAAAAAAAAAAA1!b",
+      "score": 60
+    }
+  ],
+  "health_input": {
+    "github.com": "Xk9!mP4$vR7&wQ2*",
+    "gitlab.com": "Xk9!mP4$vR7&wQ2*",
+    "weak.example": "123456",
+    "empty.example": "",
+    "fair.example": "Summer2026!"
+  },
+  "health_report": {
+    "score": 48,
+    "total": 5,
+    "weak": [
+      {
+        "site": "weak.example",
+        "percent": 14,
+        "label": "Weak"
+      }
+    ],
+    "reused": {
+      "Xk9!mP4$vR7&wQ2*": [
+        "github.com",
+        "gitlab.com"
+      ]
+    },
+    "missing": [
+      "empty.example"
+    ],
+    "breakdown": {
+      "weak": 1,
+      "fair": 1,
+      "strong": 2,
+      "missing": 1
+    }
+  }
+}

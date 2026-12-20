@@ -1,0 +1,21 @@
+[package]
+name = "wasm-share"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
+base64 = "0.23.1"
+hmac = "0.13.0"
+pbkdf2 = "0.13.0"
+sha2 = "0.11.3"
+zeroize = "1.9.2"
+
+[lints]
+workspace = true

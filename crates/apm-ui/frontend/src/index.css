@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+:root,
+html.dark {
+  --bg-canvas: #0d0f14;
+  --bg-surface: #13161d;
+  --bg-sidebar: #101319;
+  --bg-elevated: #191d26;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-selected: rgba(16, 185, 129, 0.12);
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-focus: rgba(16, 185, 129, 0.6);
+  --text-primary: #eceef2;
+  --text-secondary: #98a0b3;
+  --text-muted: #7e879a;
+  --accent-primary: #34d399;
+  --accent-btn-bg: #10b981;
+  --accent-hover: #059669;
+  --accent-fg: #042416;
+  --danger: #f87171;
+  --warning: #fbbf24;
+  --info: #38bdf8;
+  --secret-digit: #38bdf8;
+  --secret-symbol: #34d399;
+  color-scheme: dark;
+}
+
+html.light {
+  --bg-canvas: #f8f9fb;
+  --bg-surface: #ffffff;
+  --bg-sidebar: #f3f5f8;
+  --bg-elevated: #eef2f6;
+  --bg-hover: rgba(17, 24, 39, 0.04);
+  --bg-selected: rgba(5, 150, 105, 0.12);
+  --border-hairline: rgba(17, 24, 39, 0.11);
+  --border-focus: rgba(4, 120, 87, 0.6);
+  --text-primary: #111827;
+  --text-secondary: #374151;
+  --text-muted: #5b6370;
+  --accent-primary: #047857;
+  --accent-btn-bg: #047857;
+  --accent-hover: #065f46;
+  --accent-fg: #ffffff;
+  --danger: #b91c1c;
+  --warning: #b45309;
+  --info: #0369a1;
+  --secret-digit: #0369a1;
+  --secret-symbol: #047857;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  font-size: 14.5px;
+  line-height: 1.5;
+  overflow: hidden;
+  user-select: none;
+}
+
+input,
+textarea,
+select,
+.selectable {
+  user-select: text;
+}
+
+/* Hide Edge / Windows WebView2 native password reveal & clear icons so our custom Eye toggle
+   never shows duplicate eye icons on Master Password or secret fields. */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear,
+input::-ms-reveal,
+input::-ms-clear {
+  display: none !important;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* Smooth subtle desktop card & focus polish */
+:focus-visible {
+  outline: none;
+}
+
+button,
+input,
+textarea,
+select {
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.font-secret {
+  font-family: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas", monospace;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+  letter-spacing: 0.03em;
+}
+
+/* Custom subtle desktop scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-hairline);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

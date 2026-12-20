@@ -1,0 +1,34 @@
+[package]
+name = "apm-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1.0"
+apm-crypto = { path = "../crates/apm-crypto" }
+apm-gateway = { path = "../crates/apm-gateway" }
+
+[[bin]]
+name = "fuzz_envelope_decrypt"
+path = "fuzz_targets/fuzz_envelope_decrypt.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_legacy_decrypt"
+path = "fuzz_targets/fuzz_legacy_decrypt.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_gateway_packet"
+path = "fuzz_targets/fuzz_gateway_packet.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_pii_anonymizer"
+path = "fuzz_targets/fuzz_pii_anonymizer.rs"
+doc = false
