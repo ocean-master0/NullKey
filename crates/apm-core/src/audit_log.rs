@@ -54,12 +54,7 @@ fn compute_external_anchor_mac(
     Ok(hex::encode(hmac_sha3_256(mac_key, msg.as_bytes())?))
 }
 
-fn write_external_anchor(
-    db: &Database,
-    mac_key: &[u8; 32],
-    last_seq: i64,
-    head_hash_hex: &str,
-) {
+fn write_external_anchor(db: &Database, mac_key: &[u8; 32], last_seq: i64, head_hash_hex: &str) {
     let Some(path) = external_anchor_path(db) else {
         return;
     };
@@ -108,7 +103,8 @@ fn check_external_anchor(
         return (true, Some(ext.last_seq));
     }
     if db_last_seq < ext.last_seq
-        || (db_last_seq == ext.last_seq && !constant_time_eq(db_head_hash.as_bytes(), ext.head_hash_hex.as_bytes()))
+        || (db_last_seq == ext.last_seq
+            && !constant_time_eq(db_head_hash.as_bytes(), ext.head_hash_hex.as_bytes()))
     {
         return (true, Some(ext.last_seq));
     }
@@ -275,7 +271,8 @@ pub fn append_sealed_audit_event(
         let excess = count as usize - MAX_AUDIT_ROWS;
         // Verify existing anchor + pruned prefix chain before overwriting anchor and deleting rows (`BUG-034`).
         let existing_anchor = load_anchor(&tx).ok().flatten();
-        let prefix_valid = verify_pruned_prefix_on_tx(&tx, &mac_key, existing_anchor.as_ref(), excess)?;
+        let prefix_valid =
+            verify_pruned_prefix_on_tx(&tx, &mac_key, existing_anchor.as_ref(), excess)?;
         if prefix_valid {
             let anchor_row: Option<(i64, String, Option<String>)> = tx
                 .query_row(
@@ -290,8 +287,10 @@ pub fn append_sealed_audit_event(
             if let Some((cutoff_seq, entry_hash_hex, mac_hex)) = anchor_row {
                 let sealed_mac = match mac_hex {
                     Some(m) => {
-                        let expected_m =
-                            hex::encode(hmac_sha3_256(mac_key.as_ref(), entry_hash_hex.as_bytes())?);
+                        let expected_m = hex::encode(hmac_sha3_256(
+                            mac_key.as_ref(),
+                            entry_hash_hex.as_bytes(),
+                        )?);
                         if !constant_time_eq(m.as_bytes(), expected_m.as_bytes()) {
                             tx.commit()?;
                             return Ok(seq);
@@ -344,8 +343,7 @@ fn verify_pruned_prefix_on_tx(
         let Some(ref a_mac) = a.mac_hex else {
             return Ok(false);
         };
-        let expected_anchor_mac =
-            hex::encode(hmac_sha3_256(mac_key, a.entry_hash_hex.as_bytes())?);
+        let expected_anchor_mac = hex::encode(hmac_sha3_256(mac_key, a.entry_hash_hex.as_bytes())?);
         if !constant_time_eq(a_mac.as_bytes(), expected_anchor_mac.as_bytes()) {
             return Ok(false);
         }
@@ -581,10 +579,7 @@ pub fn seal_pending_and_verify(
         if broken_at_seq.is_none() {
             broken_at_seq = Some(last_seq);
         }
-    } else if !tamper_detected
-        && last_seq > 0
-        && ext_seq.is_none_or(|prev| last_seq > prev)
-    {
+    } else if !tamper_detected && last_seq > 0 && ext_seq.is_none_or(|prev| last_seq > prev) {
         write_external_anchor(db, &mac_key, last_seq, &expected_prev);
     }
     if tamper_detected {

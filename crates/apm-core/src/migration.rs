@@ -443,10 +443,7 @@ pub fn migrate_v1_database_if_needed(
                         "V1 2FA Secret Quarantined During Migration",
                         &[("reason", "v1_2fa_decryption_failed")],
                     );
-                    tx.execute(
-                        "DELETE FROM settings WHERE key = 'twofa_secret_key'",
-                        [],
-                    )?;
+                    tx.execute("DELETE FROM settings WHERE key = 'twofa_secret_key'", [])?;
                     // Reset `twofa_enabled` so deleting an unreadable V1 seed never causes permanent lockout (`BUG-036`).
                     tx.execute(
                         "INSERT INTO settings (key, value, updated_at)

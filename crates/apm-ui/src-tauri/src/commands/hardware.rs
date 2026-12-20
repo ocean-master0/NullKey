@@ -180,7 +180,9 @@ pub async fn hw_unlock(
 ) -> IpcResult<UnlockResponse> {
     let (cfg, start_profile) = {
         let mut st = state.0.write().await;
-        st.active_tracker_mut().check_ready().map_err(IpcError::from)?;
+        st.active_tracker_mut()
+            .check_ready()
+            .map_err(IpcError::from)?;
         (st.config.clone(), st.active_profile_id.clone())
     };
 
@@ -202,7 +204,9 @@ pub async fn hw_unlock(
             "Active profile changed during hardware prompt.",
         ));
     }
-    st.active_tracker_mut().check_ready().map_err(IpcError::from)?;
+    st.active_tracker_mut()
+        .check_ready()
+        .map_err(IpcError::from)?;
     let (session, bypass_totp, slot_meta) = match unlock_res {
         Ok(tup) => {
             st.active_tracker_mut().reset();

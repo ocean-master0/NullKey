@@ -84,7 +84,9 @@ pub fn parse_autotype_sequence(pattern: &str) -> Result<Vec<AutoTypeToken>, Stri
             }
             tokens.push(AutoTypeToken::DelayMs(ms));
         } else {
-            return Err(format!("Unsupported or disallowed Auto-Type macro '{{{tag}}}'"));
+            return Err(format!(
+                "Unsupported or disallowed Auto-Type macro '{{{tag}}}'"
+            ));
         }
         i = end + 1;
     }
@@ -135,9 +137,7 @@ fn read_window_process_name(hwnd: HWND) -> String {
     let mut buf = vec![0u16; 520];
     let mut len = buf.len() as u32;
     // SAFETY: `buf` holds `len` UTF-16 code units.
-    let ok = unsafe {
-        QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len)
-    };
+    let ok = unsafe { QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len) };
     // SAFETY: `proc` was opened above.
     unsafe {
         CloseHandle(proc);
@@ -156,7 +156,10 @@ fn read_window_process_name(hwnd: HWND) -> String {
 }
 
 /// Inspects an explicit HWND (`foreground_hwnd`) while rejecting any NullKey self-HWND.
-pub fn snapshot_from_hwnd(hwnd_raw: isize, excluded_hwnds: &[isize]) -> Option<TargetWindowSnapshot> {
+pub fn snapshot_from_hwnd(
+    hwnd_raw: isize,
+    excluded_hwnds: &[isize],
+) -> Option<TargetWindowSnapshot> {
     if hwnd_raw == 0 || excluded_hwnds.contains(&hwnd_raw) {
         return None;
     }
@@ -191,9 +194,7 @@ fn verify_target_focus_intact(target: &TargetWindowSnapshot) -> Result<(), Strin
     }
     let live_title = read_window_title(target.hwnd as HWND);
     if !target.title.is_empty() && live_title != target.title {
-        return Err(
-            "Target window title changed mid-fill; Auto-Type aborted for safety.".into(),
-        );
+        return Err("Target window title changed mid-fill; Auto-Type aborted for safety.".into());
     }
     Ok(())
 }
@@ -275,7 +276,8 @@ fn send_vk_tap(vk: VIRTUAL_KEY) -> Result<(), String> {
 }
 
 fn send_unicode_text_checked(target: &TargetWindowSnapshot, text: &str) -> Result<(), String> {
-    let units: zeroize::Zeroizing<Vec<u16>> = zeroize::Zeroizing::new(text.encode_utf16().collect());
+    let units: zeroize::Zeroizing<Vec<u16>> =
+        zeroize::Zeroizing::new(text.encode_utf16().collect());
     for chunk in units.chunks(8) {
         verify_target_focus_intact(target)?;
         let mut events = Vec::with_capacity(chunk.len() * 2);
@@ -292,7 +294,10 @@ fn send_unicode_text_checked(target: &TargetWindowSnapshot, text: &str) -> Resul
             )
         };
         if sent != events.len() as u32 {
-            return Err("Win32 SendInput blocked during Auto-Type (UIPI / elevated window or canceled).".into());
+            return Err(
+                "Win32 SendInput blocked during Auto-Type (UIPI / elevated window or canceled)."
+                    .into(),
+            );
         }
         thread::sleep(Duration::from_millis(6));
     }
@@ -327,7 +332,9 @@ pub fn execute_autotype(
             }
             Err(e) => {
                 last_err = if fg_accepted == 0 {
-                    format!("Windows declined focus transfer to target window ({e}). Click inside the target field and retry.")
+                    format!(
+                        "Windows declined focus transfer to target window ({e}). Click inside the target field and retry."
+                    )
                 } else {
                     e
                 };
@@ -379,7 +386,8 @@ mod tests {
 
     #[test]
     fn autotype_parser_validates_known_macros_and_rejects_arbitrary_or_malformed_tokens() {
-        let parsed = parse_autotype_sequence("{USERNAME}{TAB}{PASSWORD}{DELAY 250}{ENTER}").unwrap();
+        let parsed =
+            parse_autotype_sequence("{USERNAME}{TAB}{PASSWORD}{DELAY 250}{ENTER}").unwrap();
         assert_eq!(
             parsed,
             vec![

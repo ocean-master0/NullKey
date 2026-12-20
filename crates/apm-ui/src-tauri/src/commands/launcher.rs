@@ -51,7 +51,21 @@ fn extract_target_keywords(target_title: Option<&str>) -> Vec<String> {
             s.len() >= 3
                 && !matches!(
                     s.as_str(),
-                    "sign" | "login" | "auth" | "account" | "google" | "chrome" | "edge" | "firefox" | "mozilla" | "microsoft" | "windows" | "page" | "com" | "org" | "net"
+                    "sign"
+                        | "login"
+                        | "auth"
+                        | "account"
+                        | "google"
+                        | "chrome"
+                        | "edge"
+                        | "firefox"
+                        | "mozilla"
+                        | "microsoft"
+                        | "windows"
+                        | "page"
+                        | "com"
+                        | "org"
+                        | "net"
                 )
         })
         .collect()
@@ -93,7 +107,9 @@ pub fn compute_launcher_score(
 }
 
 #[tauri::command]
-pub async fn launcher_get_context(state: State<'_, ManagedState>) -> IpcResult<LauncherContextView> {
+pub async fn launcher_get_context(
+    state: State<'_, ManagedState>,
+) -> IpcResult<LauncherContextView> {
     let st = state.0.read().await;
     Ok(LauncherContextView {
         locked: st.session.is_none(),
@@ -148,7 +164,10 @@ pub async fn launcher_search(
     }
 
     for c in &cards {
-        let sub = format!("{} •••• {} ({}/{})", c.brand, c.last4, c.exp_month, c.exp_year);
+        let sub = format!(
+            "{} •••• {} ({}/{})",
+            c.brand, c.last4, c.exp_month, c.exp_year
+        );
         if let Some(score) = compute_launcher_score(&c.title, &sub, &q, &kws) {
             out.push(LauncherSearchItem {
                 id: c.id.clone(),
@@ -186,7 +205,12 @@ pub async fn launcher_search(
         && let Ok(cfs) = list_all_custom_fields(&session.db, dek)
     {
         for (pk, parent_id, cf) in cfs {
-            let sub = format!("Custom ({}) on {} #{}", cf.field_type.as_str(), pk.as_str(), parent_id);
+            let sub = format!(
+                "Custom ({}) on {} #{}",
+                cf.field_type.as_str(),
+                pk.as_str(),
+                parent_id
+            );
             if let Some(score) = compute_launcher_score(&cf.label, &sub, &q, &kws) {
                 out.push(LauncherSearchItem {
                     id: cf.id,
@@ -241,7 +265,10 @@ pub async fn launcher_copy_field(
                     .map_err(|_| IpcError::new("VALIDATION_ERROR", "Invalid password ID."))?;
                 let dec = get_decrypted_password(&session.db, dek, pid)?;
                 match field.as_str() {
-                    "username" => (Zeroizing::new(dec.username), format!("{} username", dec.website)),
+                    "username" => (
+                        Zeroizing::new(dec.username),
+                        format!("{} username", dec.website),
+                    ),
                     "totp" => {
                         let cfg = dec.totp_config.ok_or_else(|| {
                             IpcError::new("NO_TOTP", "No 2FA TOTP configured on this entry.")
@@ -257,7 +284,10 @@ pub async fn launcher_copy_field(
                 match field.as_str() {
                     "cvv" => (dec.cvv, format!("{} CVV", dec.title)),
                     "pin" => (dec.pin, format!("{} PIN", dec.title)),
-                    "cardholder" => (Zeroizing::new(dec.cardholder), format!("{} cardholder", dec.title)),
+                    "cardholder" => (
+                        Zeroizing::new(dec.cardholder),
+                        format!("{} cardholder", dec.title),
+                    ),
                     "number" | "secret" => (dec.number, format!("{} number", dec.title)),
                     other => {
                         return Err(IpcError::new(
@@ -285,7 +315,10 @@ pub async fn launcher_copy_field(
                 if raw.is_empty() {
                     return Err(IpcError::new("EMPTY_FIELD", "Identity field is empty."));
                 }
-                (Zeroizing::new(raw.to_string()), format!("{} {}", dec.title, target_field))
+                (
+                    Zeroizing::new(raw.to_string()),
+                    format!("{} {}", dec.title, target_field),
+                )
             }
             "custom" => {
                 let pk = ParentKind::parse(custom_parent_kind.as_deref().unwrap_or(""))?;
@@ -314,7 +347,12 @@ pub async fn launcher_copy_field(
     };
 
     let (ttl, generation) = clipboard
-        .copy_secret(&secret, &label, DEFAULT_CLIPBOARD_CLEAR_SECS, Some(app.clone()))
+        .copy_secret(
+            &secret,
+            &label,
+            DEFAULT_CLIPBOARD_CLEAR_SECS,
+            Some(app.clone()),
+        )
         .map_err(|e| IpcError::new("CLIPBOARD_ERROR", e))?;
 
     if hide_after.unwrap_or(true) {
@@ -363,7 +401,10 @@ pub async fn launcher_auto_type(
             )
         })?;
         if target.hwnd == 0 {
-            return Err(IpcError::new("NO_TARGET", "Captured target window handle is invalid."));
+            return Err(IpcError::new(
+                "NO_TARGET",
+                "Captured target window handle is invalid.",
+            ));
         }
         let session = st.require_session()?;
         let dec = get_decrypted_password(&session.db, session.dek(), pid)?;
@@ -375,7 +416,14 @@ pub async fn launcher_auto_type(
         let seq = pattern
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "{USERNAME}{TAB}{PASSWORD}".to_string());
-        (target, Zeroizing::new(dec.username), dec.password, otp_opt, seq, st.lock_epoch)
+        (
+            target,
+            Zeroizing::new(dec.username),
+            dec.password,
+            otp_opt,
+            seq,
+            st.lock_epoch,
+        )
     };
 
     hide_quick_launcher(&state.0, &app).await;

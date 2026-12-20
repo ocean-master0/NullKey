@@ -62,7 +62,8 @@ pub fn lock_slice(bytes: &[u8]) -> bool {
         if *entry == 0 {
             let page_addr = (page * 4096) as *const core::ffi::c_void;
             // SAFETY: Page belongs to the valid slice `bytes`; `VirtualLock` only pins working set pages.
-            let locked = unsafe { windows_sys::Win32::System::Memory::VirtualLock(page_addr, 4096) != 0 };
+            let locked =
+                unsafe { windows_sys::Win32::System::Memory::VirtualLock(page_addr, 4096) != 0 };
             if locked {
                 *entry = 1;
             } else {
@@ -93,7 +94,9 @@ pub fn unlock_slice(bytes: &[u8]) -> bool {
                 counts.remove(&page);
                 let page_addr = (page * 4096) as *const core::ffi::c_void;
                 // SAFETY: Last refcount dropped for this previously `VirtualLock`ed page.
-                if unsafe { windows_sys::Win32::System::Memory::VirtualUnlock(page_addr, 4096) == 0 } {
+                if unsafe {
+                    windows_sys::Win32::System::Memory::VirtualUnlock(page_addr, 4096) == 0
+                } {
                     ok = false;
                 }
             }

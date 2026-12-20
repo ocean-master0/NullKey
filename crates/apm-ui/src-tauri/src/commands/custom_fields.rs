@@ -115,7 +115,9 @@ pub async fn custom_fields_copy(
         let kind = ParentKind::parse(&parent_kind)?;
         let session = st.require_session()?;
         let cf = get_custom_field_by_label(&session.db, session.dek(), kind, &parent_id, &label)?
-            .ok_or_else(|| IpcError::new("NOT_FOUND", format!("Custom field '{label}' not found.")))?;
+            .ok_or_else(|| {
+            IpcError::new("NOT_FOUND", format!("Custom field '{label}' not found."))
+        })?;
         let val = match cf.field_type {
             CustomFieldType::Totp => Zeroizing::new(generate_current_otp(&cf.value)?.code),
             _ => cf.value,
@@ -129,7 +131,12 @@ pub async fn custom_fields_copy(
         (val, format!("Custom: {}", cf.label), st.clipboard.clone())
     };
     let (ttl, generation) = clipboard
-        .copy_secret(&secret, &copy_label, DEFAULT_CLIPBOARD_CLEAR_SECS, Some(app))
+        .copy_secret(
+            &secret,
+            &copy_label,
+            DEFAULT_CLIPBOARD_CLEAR_SECS,
+            Some(app),
+        )
         .map_err(|e| IpcError::new("CLIPBOARD_ERROR", e))?;
     Ok(CopySecretResponse {
         copied: true,

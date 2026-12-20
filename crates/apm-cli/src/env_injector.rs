@@ -80,10 +80,11 @@ pub fn resolve_run_db_path(
         let name = entry_val["name"].as_str().unwrap_or(trimmed);
         let db_path = PathConfig::from_base(&base_dir).db_path();
         if !db_path.is_file() {
-            return Err(
-                format!("vault database for profile '{name}' missing: {}", db_path.display())
-                    .into(),
-            );
+            return Err(format!(
+                "vault database for profile '{name}' missing: {}",
+                db_path.display()
+            )
+            .into());
         }
         return Ok(db_path);
     }
@@ -256,11 +257,7 @@ fn find_nk_token_end(rest: &str) -> usize {
         if ch == '#' && idx > 0 && bytes[idx - 1] == b'/' {
             continue;
         }
-        if ch == '?'
-            && rest[idx..]
-                .to_ascii_lowercase()
-                .starts_with("?totp=live")
-        {
+        if ch == '?' && rest[idx..].to_ascii_lowercase().starts_with("?totp=live") {
             return idx + "?totp=live".len();
         }
         if ch.is_ascii_whitespace()
@@ -297,7 +294,10 @@ fn percent_decode_simple(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn resolve_single_nk_ref(ctx: &mut ResolverContext<'_>, spec: &str) -> Result<Zeroizing<String>, DynError> {
+fn resolve_single_nk_ref(
+    ctx: &mut ResolverContext<'_>,
+    spec: &str,
+) -> Result<Zeroizing<String>, DynError> {
     let (spec_base, query_opt) = match spec.split_once('?') {
         Some((b, q)) => (b, Some(q.trim().to_ascii_lowercase())),
         None => (spec, None),
@@ -322,7 +322,9 @@ fn resolve_single_nk_ref(ctx: &mut ResolverContext<'_>, spec: &str) -> Result<Ze
         let target = percent_decode_simple(parts[1].trim());
         let label = percent_decode_simple(parts[2].trim());
         let parent_id = match parent_kind {
-            ParentKind::Password => find_unique_password_id(&target, &ctx.pwd_summaries)?.to_string(),
+            ParentKind::Password => {
+                find_unique_password_id(&target, &ctx.pwd_summaries)?.to_string()
+            }
             ParentKind::Note => find_unique_note_id(&target, &ctx.note_summaries)?.to_string(),
             ParentKind::Card => find_unique_card_id(&target, &ctx.card_summaries)?,
             ParentKind::Identity => find_unique_identity_id(&target, &ctx.identity_summaries)?,
@@ -334,7 +336,12 @@ fn resolve_single_nk_ref(ctx: &mut ResolverContext<'_>, spec: &str) -> Result<Ze
             &parent_id,
             &label,
         )?
-        .ok_or_else(|| format!("custom field '{label}' not found on {} '{target}'", parent_kind.as_str()))?;
+        .ok_or_else(|| {
+            format!(
+                "custom field '{label}' not found on {} '{target}'",
+                parent_kind.as_str()
+            )
+        })?;
         return match cf.field_type {
             CustomFieldType::Totp => {
                 let live = generate_current_otp(&cf.value)?;

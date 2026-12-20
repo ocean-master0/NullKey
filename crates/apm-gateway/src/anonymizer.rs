@@ -68,9 +68,8 @@ static PRE_CARD_RULES: LazyLock<Vec<CompiledRule>> = LazyLock::new(|| {
         .collect()
 });
 
-static CREDIT_CARD_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:\d[-\s]?){12,18}\d\b").expect("valid credit card regex")
-});
+static CREDIT_CARD_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:\d[-\s]?){12,18}\d\b").expect("valid credit card regex"));
 
 static POST_CARD_RULES: LazyLock<Vec<CompiledRule>> = LazyLock::new(|| {
     let raw: &[(&str, &str)] = &[

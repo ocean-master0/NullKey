@@ -184,11 +184,7 @@ impl UnlockedVaultKeys {
         }
         let kdf_params: Argon2ParamsConfig = serde_json::from_str(&sealed.kdf_params_json)
             .map_err(|e| CryptoError::InvalidFormat(format!("invalid kdf params json: {e}")))?;
-        validate_argon2_bounds(
-            kdf_params.m_cost_kib,
-            kdf_params.t_cost,
-            kdf_params.p_cost,
-        )?;
+        validate_argon2_bounds(kdf_params.m_cost_kib, kdf_params.t_cost, kdf_params.p_cost)?;
         let salt = kdf_params.decoded_salt()?;
         let kek = derive_master_kek(
             master_password,

@@ -503,7 +503,10 @@ fn parse_keepass_xml(content: &str) -> Result<ParsedBatch> {
                 _ => {}
             },
             Ok(Event::Empty(ref e)) => {
-                if e.name().as_ref() == "Value" && in_entry && !in_history && !current_key.is_empty()
+                if e.name().as_ref() == "Value"
+                    && in_entry
+                    && !in_history
+                    && !current_key.is_empty()
                 {
                     fields.entry(current_key.as_str().to_string()).or_default();
                     current_key.clear();
@@ -574,11 +577,27 @@ fn parse_keepass_xml(content: &str) -> Result<ParsedBatch> {
                     if passwords.len() >= MAX_IMPORT_ITEMS {
                         continue;
                     }
-                    let title = fields.get("Title").map(|s| s.as_str()).unwrap_or_default().to_string();
-                    let url = fields.get("URL").map(|s| s.as_str()).unwrap_or_default().to_string();
-                    let user = fields.get("UserName").map(|s| s.as_str()).unwrap_or_default().to_string();
-                    let pwd = fields.remove("Password").unwrap_or_else(|| Zeroizing::new(String::new()));
-                    let raw_notes = fields.remove("Notes").unwrap_or_else(|| Zeroizing::new(String::new()));
+                    let title = fields
+                        .get("Title")
+                        .map(|s| s.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let url = fields
+                        .get("URL")
+                        .map(|s| s.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let user = fields
+                        .get("UserName")
+                        .map(|s| s.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let pwd = fields
+                        .remove("Password")
+                        .unwrap_or_else(|| Zeroizing::new(String::new()));
+                    let raw_notes = fields
+                        .remove("Notes")
+                        .unwrap_or_else(|| Zeroizing::new(String::new()));
 
                     if pwd.trim().is_empty() {
                         skipped.push(SkippedImportRow {

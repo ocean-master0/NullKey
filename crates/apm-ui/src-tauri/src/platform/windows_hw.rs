@@ -333,15 +333,16 @@ fn apply_hello_key_security_policy(key: NCRYPT_KEY_HANDLE, hwnd: isize) -> Resul
         )
     };
     if hr != 0 {
-        return Err(format!("NCryptSetProperty(Export Policy) failed: 0x{hr:08x}"));
+        return Err(format!(
+            "NCryptSetProperty(Export Policy) failed: 0x{hr:08x}"
+        ));
     }
 
     // Bind OS-level user consent (`NCRYPT_UI_PROTECT_KEY_FLAG`) so background processes cannot
     // perform silent decryption (`NTE_SILENT_CONTEXT` if `NCRYPT_SILENT_FLAG` is attempted).
     let title = to_wide_nul("NullKey Vault Protection");
     let friendly = to_wide_nul("NullKey Windows Hello Unlock Key");
-    let description =
-        to_wide_nul("Confirm access to unwrap your NullKey vault quick-unlock key.");
+    let description = to_wide_nul("Confirm access to unwrap your NullKey vault quick-unlock key.");
     let ui_policy = NCRYPT_UI_POLICY {
         dwVersion: 1,
         dwFlags: NCRYPT_UI_PROTECT_KEY_FLAG,

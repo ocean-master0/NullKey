@@ -536,10 +536,11 @@ impl LocalLlmService {
 
             let gguf_check_path = gguf_dest.clone();
             let gguf_sha = spec.gguf_sha256;
-            let gguf_valid =
-                tokio::task::spawn_blocking(move || verify_existing_file(&gguf_check_path, gguf_sha))
-                    .await
-                    .map_err(|e| ServiceError::Ai(format!("hash check task failed: {e}")))??;
+            let gguf_valid = tokio::task::spawn_blocking(move || {
+                verify_existing_file(&gguf_check_path, gguf_sha)
+            })
+            .await
+            .map_err(|e| ServiceError::Ai(format!("hash check task failed: {e}")))??;
             if !gguf_valid {
                 download_verified_file(
                     &self.http,
@@ -789,7 +790,11 @@ async fn download_verified_file<F>(
 where
     F: FnMut(DownloadProgress) + Send,
 {
-    let part_path = PathBuf::from(format!("{}.part.{}", dest_path.display(), uuid::Uuid::new_v4()));
+    let part_path = PathBuf::from(format!(
+        "{}.part.{}",
+        dest_path.display(),
+        uuid::Uuid::new_v4()
+    ));
     let max_bytes = expected_size_bytes.saturating_add(16 * 1024 * 1024);
 
     let mut resp = tokio::select! {

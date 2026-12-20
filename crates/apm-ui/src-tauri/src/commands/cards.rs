@@ -143,29 +143,34 @@ pub async fn cards_copy_field(
         st.record_behavioral_action(SensitiveAction::HighRiskWorkspaceOpen);
         let session = st.require_session()?;
         let dec = get_decrypted_card(&session.db, session.dek(), &id)?;
-        let (val, field_label): (Zeroizing<String>, &str) = match field.trim().to_ascii_lowercase().as_str() {
-            "number" => (dec.number, "Card Number"),
-            "cvv" => (dec.cvv, "Card CVV"),
-            "pin" => (dec.pin, "Card PIN"),
-            "expiry" | "exp" => (
-                Zeroizing::new(format!("{}/{}", dec.exp_month, dec.exp_year)),
-                "Card Expiry",
-            ),
-            "cardholder" => (Zeroizing::new(dec.cardholder), "Cardholder"),
-            other => {
-                return Err(IpcError::new(
-                    "VALIDATION_ERROR",
-                    format!("Unsupported card copy field '{other}'"),
-                ));
-            }
-        };
+        let (val, field_label): (Zeroizing<String>, &str) =
+            match field.trim().to_ascii_lowercase().as_str() {
+                "number" => (dec.number, "Card Number"),
+                "cvv" => (dec.cvv, "Card CVV"),
+                "pin" => (dec.pin, "Card PIN"),
+                "expiry" | "exp" => (
+                    Zeroizing::new(format!("{}/{}", dec.exp_month, dec.exp_year)),
+                    "Card Expiry",
+                ),
+                "cardholder" => (Zeroizing::new(dec.cardholder), "Cardholder"),
+                other => {
+                    return Err(IpcError::new(
+                        "VALIDATION_ERROR",
+                        format!("Unsupported card copy field '{other}'"),
+                    ));
+                }
+            };
         if val.is_empty() {
             return Err(IpcError::new(
                 "EMPTY_FIELD",
                 format!("{field_label} is empty for this card."),
             ));
         }
-        (val, format!("{} {field_label}", dec.title), st.clipboard.clone())
+        (
+            val,
+            format!("{} {field_label}", dec.title),
+            st.clipboard.clone(),
+        )
     };
     let (ttl, generation) = clipboard
         .copy_secret(&secret, &label, DEFAULT_CLIPBOARD_CLEAR_SECS, Some(app))

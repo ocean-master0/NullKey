@@ -507,8 +507,7 @@ impl PqcGatewayClient {
             )
             .map_err(|_| ServiceError::Gateway("missing response ed25519_sig".into()))?;
 
-        let sig_msg =
-            apm_crypto::gateway_wire::v3_response_sig_input(&resp_nonce, &resp_ct, &aad);
+        let sig_msg = apm_crypto::gateway_wire::v3_response_sig_input(&resp_nonce, &resp_ct, &aad);
         sig_vk.verify(
             &sig_msg,
             &HybridSignature {

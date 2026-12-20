@@ -531,11 +531,11 @@ async fn sharing_purges_expired_otp_slots_and_verifies_binary_sha256_and_size_ca
     let addr = listener.local_addr().unwrap();
     let app = Router::new()
         .route("/good.exe", get(|| async { valid_pe.to_vec() }))
-        .route("/nope.exe", get(|| async { b"NOT_PE_HEADER_DATA".to_vec() }))
         .route(
-            "/huge.exe",
-            get(|| async { vec![b'M'; 4096] }),
-        );
+            "/nope.exe",
+            get(|| async { b"NOT_PE_HEADER_DATA".to_vec() }),
+        )
+        .route("/huge.exe", get(|| async { vec![b'M'; 4096] }));
     let srv_handle = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
@@ -610,10 +610,13 @@ fn wave4_pdf_winansi_multiline_twofa_disable_scrub_and_atomic_export_file() {
         totp_uri: None,
     }];
     let pdf = export_passwords_pdf_bytes(&winansi_rows, "PdfWinAnsi!99").unwrap();
-    let doc = Document::load_mem_with_options(&pdf, LoadOptions::with_password("PdfWinAnsi!99"))
-        .unwrap();
+    let doc =
+        Document::load_mem_with_options(&pdf, LoadOptions::with_password("PdfWinAnsi!99")).unwrap();
     let text = doc.extract_text(&[1]).unwrap();
-    assert!(text.contains("p@ss€wörd"), "PDF lost WinAnsi chars: {text:?}");
+    assert!(
+        text.contains("p@ss€wörd"),
+        "PDF lost WinAnsi chars: {text:?}"
+    );
     assert!(text.contains("line1") && text.contains("line2"));
 
     let unsupported_rows = vec![ExportPasswordRow {
@@ -632,8 +635,7 @@ fn wave4_pdf_winansi_multiline_twofa_disable_scrub_and_atomic_export_file() {
 
     let mut twofa = TwoFactorService::new();
     let enr1 = twofa.begin_enrollment("bob@example.com").unwrap();
-    let totp1 =
-        apm_services::twofa::build_totp(&enr1.secret_base32, "bob@example.com").unwrap();
+    let totp1 = apm_services::twofa::build_totp(&enr1.secret_base32, "bob@example.com").unwrap();
     let code1 = totp1.generate_current().to_string();
     assert!(
         twofa
@@ -693,7 +695,9 @@ fn wave4_pdf_winansi_multiline_twofa_disable_scrub_and_atomic_export_file() {
 #[test]
 fn pqvault_export_and_decrypt_roundtrip_includes_cards_identities_and_custom_fields() {
     use apm_core::cards::{CardInput, save_card};
-    use apm_core::custom_fields::{CustomFieldInput, CustomFieldType, ParentKind, replace_custom_fields};
+    use apm_core::custom_fields::{
+        CustomFieldInput, CustomFieldType, ParentKind, replace_custom_fields,
+    };
     use apm_core::identities::{IdentityPayload, save_identity};
 
     let tmp = tempfile::tempdir().unwrap();
@@ -789,7 +793,9 @@ fn bug070_selective_notes_export_pdf_custom_fields_and_http_gateway_rejection() 
         CustomFieldInput, CustomFieldType, ParentKind, replace_custom_fields,
     };
     use apm_core::notes::save_note;
-    use apm_services::export::{CategoryScope, VaultExportFilter, export_vault_selection_with_gate};
+    use apm_services::export::{
+        CategoryScope, VaultExportFilter, export_vault_selection_with_gate,
+    };
     use apm_services::gateway_client::{GatewayClientConfig, PqcGatewayClient};
 
     let tmp = TempDir::new().unwrap();
@@ -1085,9 +1091,11 @@ async fn spec32_custom_expiry_status_poll_extend_regen_otp_multiview_and_revoke(
         .await
         .unwrap();
     assert_eq!(replay.status(), reqwest::StatusCode::NOT_FOUND);
-    assert!(svc.list_admin_dashboard().history.iter().any(|h| {
-        h.share_id == two_h.share_id && h.status == ShareLifecycleStatus::Consumed
-    }));
+    assert!(
+        svc.list_admin_dashboard().history.iter().any(|h| {
+            h.share_id == two_h.share_id && h.status == ShareLifecycleStatus::Consumed
+        })
+    );
 
     // 6. revoke_share & revoke_all_shares immediately kill active shares and record Revoked.
     let rev1 = svc
@@ -1146,9 +1154,12 @@ async fn spec32_custom_expiry_status_poll_extend_regen_otp_multiview_and_revoke(
         .await
         .unwrap();
     assert_eq!(exp_view.status(), reqwest::StatusCode::GONE);
-    assert!(svc.list_admin_dashboard().history.iter().any(|h| {
-        h.share_id == exp.share_id && h.status == ShareLifecycleStatus::Expired
-    }));
+    assert!(
+        svc.list_admin_dashboard()
+            .history
+            .iter()
+            .any(|h| { h.share_id == exp.share_id && h.status == ShareLifecycleStatus::Expired })
+    );
 
     assert!(svc.clear_history() >= 5);
     assert!(svc.list_admin_dashboard().history.is_empty());

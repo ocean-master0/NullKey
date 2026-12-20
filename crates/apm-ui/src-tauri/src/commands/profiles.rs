@@ -37,7 +37,10 @@ async fn switch_internal(
     let (resp, capture_protection) = {
         let mut st = managed.0.write().await;
         st.apply_profile_switch(profile_id);
-        (st.registry.to_list_response(), st.capture_protection_enabled)
+        (
+            st.registry.to_list_response(),
+            st.capture_protection_enabled,
+        )
     };
     if let Some(window) = app.get_webview_window("main") {
         let _ = crate::platform::set_capture_protection(&window, capture_protection);
@@ -212,8 +215,8 @@ pub async fn profiles_delete(
         let iters = AppConfig::load(&target.base_dir)
             .map(|c| c.security.pbkdf2_iterations)
             .unwrap_or(st.config.security.pbkdf2_iterations);
-        let needs_verify = profile_is_dir_accessible(&target.base_dir)
-            && profile_is_initialized(&target.base_dir);
+        let needs_verify =
+            profile_is_dir_accessible(&target.base_dir) && profile_is_initialized(&target.base_dir);
         (target, iters, needs_verify)
     };
 

@@ -306,7 +306,13 @@ fn v1_migration_handles_blind_index_collisions_unreadable_metadata_and_broken_2f
         .iter()
         .find(|p| p.quarantined && p.website.starts_with("<Unavailable #"))
         .expect("broken metadata row should be quarantined with readable V3 placeholder");
-    repair_password(&session.db, session.dek(), broken_meta.id, "NewRepaired#Pass9").unwrap();
+    repair_password(
+        &session.db,
+        session.dek(),
+        broken_meta.id,
+        "NewRepaired#Pass9",
+    )
+    .unwrap();
     let repaired = get_decrypted_password(&session.db, session.dek(), broken_meta.id).unwrap();
     assert!(!repaired.quarantined);
     assert_eq!(repaired.password.as_str(), "NewRepaired#Pass9");

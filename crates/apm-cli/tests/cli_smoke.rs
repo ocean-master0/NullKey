@@ -77,7 +77,14 @@ fn cli_smoke_all_8_subcommands_and_path_secret_guards() {
             false,
         )
         .unwrap();
-        save_note(&session.db, session.dek(), "SSH Key Note", "id_ed25519 body", false).unwrap();
+        save_note(
+            &session.db,
+            session.dek(),
+            "SSH Key Note",
+            "id_ed25519 body",
+            false,
+        )
+        .unwrap();
     }
 
     // 2. status on custom DB
@@ -312,7 +319,9 @@ fn cli_smoke_all_8_subcommands_and_path_secret_guards() {
 #[test]
 fn cli_run_injects_nk_secrets_masks_output_and_preserves_disk_and_exit_code() {
     use apm_core::cards::{CardInput, save_card};
-    use apm_core::custom_fields::{CustomFieldInput, CustomFieldType, ParentKind, replace_custom_fields};
+    use apm_core::custom_fields::{
+        CustomFieldInput, CustomFieldType, ParentKind, replace_custom_fields,
+    };
     use apm_core::identities::{IdentityPayload, save_identity};
     use apm_core::passwords::set_password_totp;
     use std::collections::BTreeSet;
@@ -448,7 +457,10 @@ CUSTOM_ROUTE=nk://custom/card/CorpVisa/Routing
         String::from_utf8_lossy(&masked_out.stderr)
     );
     let masked_stdout = String::from_utf8_lossy(&masked_out.stdout);
-    assert!(masked_stdout.contains("[NK_REDACTED]"), "stdout={masked_stdout}");
+    assert!(
+        masked_stdout.contains("[NK_REDACTED]"),
+        "stdout={masked_stdout}"
+    );
     assert!(!masked_stdout.contains("SuperGitHubToken#991"));
     assert!(!masked_stdout.contains("PgPass$2026"));
     assert!(!masked_stdout.contains("whsec_test_998877"));
@@ -475,7 +487,10 @@ CUSTOM_ROUTE=nk://custom/card/CorpVisa/Routing
         .unwrap();
     assert!(raw_out.status.success());
     let raw_stdout = String::from_utf8_lossy(&raw_out.stdout);
-    assert!(raw_stdout.contains("TOKEN=SuperGitHubToken#991"), "{raw_stdout}");
+    assert!(
+        raw_stdout.contains("TOKEN=SuperGitHubToken#991"),
+        "{raw_stdout}"
+    );
     assert!(raw_stdout.contains("USER=nullkey-bot"), "{raw_stdout}");
     assert!(
         raw_stdout.contains("DB=postgres://app:PgPass$2026@db.internal:5432/app"),
@@ -497,7 +512,11 @@ CUSTOM_ROUTE=nk://custom/card/CorpVisa/Routing
         .nth(1)
         .and_then(|s| s.split_whitespace().next())
         .unwrap_or("");
-    assert_eq!(otpq_part.len(), 6, "expected 6-digit OTPQ, got '{otpq_part}'");
+    assert_eq!(
+        otpq_part.len(),
+        6,
+        "expected 6-digit OTPQ, got '{otpq_part}'"
+    );
     assert!(otpq_part.chars().all(|c| c.is_ascii_digit()));
 
     // Verify zero temp files & untouched .env.vault template on disk.
@@ -530,7 +549,10 @@ CUSTOM_ROUTE=nk://custom/card/CorpVisa/Routing
         .output()
         .unwrap();
     assert!(!bad_out.status.success());
-    assert!(!marker.exists(), "child ran despite unresolved nk:// reference");
+    assert!(
+        !marker.exists(),
+        "child ran despite unresolved nk:// reference"
+    );
 
     // 4. Child non-zero exit code forwarding.
     let code_out = cli_cmd(&scratch_cwd)
@@ -603,9 +625,18 @@ fn cli_run_handles_utf8_nk_ref_multiline_masking_and_warns_secret_flag() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!stdout.contains("LINE_ONE_SECRET_991"), "leaked line 1: {stdout}");
-    assert!(!stdout.contains("LINE_TWO_SECRET_882"), "leaked line 2: {stdout}");
-    assert!(stdout.contains("[NK_REDACTED]"), "expected redaction marker: {stdout}");
+    assert!(
+        !stdout.contains("LINE_ONE_SECRET_991"),
+        "leaked line 1: {stdout}"
+    );
+    assert!(
+        !stdout.contains("LINE_TWO_SECRET_882"),
+        "leaked line 2: {stdout}"
+    );
+    assert!(
+        stdout.contains("[NK_REDACTED]"),
+        "expected redaction marker: {stdout}"
+    );
     assert!(
         stderr.contains("warning: secret passed as CLI argument"),
         "expected CLI secret flag warning: {stderr}"

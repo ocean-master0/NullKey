@@ -137,7 +137,13 @@ pub async fn settings_rotate_master_password(
         let epoch = st.lock_epoch;
         let profile = st.active_profile_id.clone();
         let session = st.require_session()?;
-        (session.detached_clone()?, min_len, min_strength, epoch, profile)
+        (
+            session.detached_clone()?,
+            min_len,
+            min_strength,
+            epoch,
+            profile,
+        )
     };
     let db_audit = detached_session.db.clone();
     let dek_audit = Zeroizing::new(*detached_session.dek());

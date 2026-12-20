@@ -28,8 +28,13 @@ pub fn init_system_tray(app: &tauri::App, shared: SharedState) -> tauri::Result<
     )?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let lock_item = MenuItem::with_id(app, "tray_lock", "Lock Vault", false, None::<&str>)?;
-    let lock_all_item =
-        MenuItem::with_id(app, "tray_lock_all", "Lock All Profiles", true, None::<&str>)?;
+    let lock_all_item = MenuItem::with_id(
+        app,
+        "tray_lock_all",
+        "Lock All Profiles",
+        true,
+        None::<&str>,
+    )?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "tray_quit", "Quit NullKey", true, None::<&str>)?;
 

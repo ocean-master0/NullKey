@@ -264,7 +264,11 @@ pub async fn behavioral_set_mode(
     let parsed = SensitivityMode::parse(&mode);
     let mut st = state.0.write().await;
     st.touch_activity();
-    if st.behavioral.as_ref().is_some_and(|r| r.status().stepup_active) {
+    if st
+        .behavioral
+        .as_ref()
+        .is_some_and(|r| r.status().stepup_active)
+    {
         return Err(IpcError::new(
             "AUTH_ERROR",
             "Complete the active behavioral verification challenge before changing sensitivity mode.",
@@ -303,7 +307,11 @@ pub async fn behavioral_reset_profile(
             ));
         }
     }
-    if st.behavioral.as_ref().is_some_and(|r| r.status().stepup_active) {
+    if st
+        .behavioral
+        .as_ref()
+        .is_some_and(|r| r.status().stepup_active)
+    {
         return Err(IpcError::new(
             "AUTH_ERROR",
             "Complete the active behavioral verification challenge before resetting the profile.",

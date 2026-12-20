@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+#[cfg(test)]
+use windows_sys::Win32::System::DataExchange::GetClipboardData;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
-#[cfg(test)]
-use windows_sys::Win32::System::DataExchange::GetClipboardData;
 use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock,
 };
@@ -77,9 +77,14 @@ impl WindowsHotkeyController {
         if posted == 0 {
             // SAFETY: PostMessage failed so WndProc never received ownership of `reply_box`.
             unsafe {
-                drop(Box::from_raw(reply_box as *mut std::sync::mpsc::Sender<(bool, Option<String>)>));
+                drop(Box::from_raw(
+                    reply_box as *mut std::sync::mpsc::Sender<(bool, Option<String>)>,
+                ));
             }
-            return (false, Some("Failed to dispatch hotkey rebind message.".into()));
+            return (
+                false,
+                Some("Failed to dispatch hotkey rebind message.".into()),
+            );
         }
         done_rx
             .recv_timeout(std::time::Duration::from_secs(2))
@@ -94,9 +99,16 @@ pub fn parse_hotkey_spec(spec: &str) -> Result<(u32, u32, String), String> {
     if trimmed.is_empty() {
         return Err("Shortcut cannot be empty.".into());
     }
-    let parts: Vec<&str> = trimmed.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = trimmed
+        .split('+')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
     if parts.len() < 2 {
-        return Err("Global shortcut must include at least one modifier (Ctrl, Alt, Shift) and a key.".into());
+        return Err(
+            "Global shortcut must include at least one modifier (Ctrl, Alt, Shift) and a key."
+                .into(),
+        );
     }
 
     let mut mods: u32 = 0;
@@ -174,8 +186,13 @@ pub fn spawn_power_and_hotkey_listener(
     suspend_tx: mpsc::UnboundedSender<SleepOrSessionEvent>,
     initial_shortcut: &str,
 ) -> (WindowsHotkeyController, (bool, Option<String>)) {
-    let parsed_init = parse_hotkey_spec(initial_shortcut)
-        .unwrap_or_else(|_| (MOD_CONTROL | MOD_SHIFT, u32::from(VK_SPACE), "CommandOrControl+Shift+Space".into()));
+    let parsed_init = parse_hotkey_spec(initial_shortcut).unwrap_or_else(|_| {
+        (
+            MOD_CONTROL | MOD_SHIFT,
+            u32::from(VK_SPACE),
+            "CommandOrControl+Shift+Space".into(),
+        )
+    });
     let desired_hotkey = Arc::new(Mutex::new(parsed_init.clone()));
     let status = Arc::new(Mutex::new((false, None)));
     let hwnd_raw = Arc::new(AtomicIsize::new(0));
@@ -260,7 +277,10 @@ pub fn spawn_power_and_hotkey_listener(
 
     let init_status = init_rx
         .recv_timeout(std::time::Duration::from_secs(2))
-        .unwrap_or((false, Some("Timed out starting Win32 hotkey watcher.".into())));
+        .unwrap_or((
+            false,
+            Some("Timed out starting Win32 hotkey watcher.".into()),
+        ));
 
     (
         WindowsHotkeyController {
@@ -317,14 +337,21 @@ unsafe extern "system" fn power_wnd_proc(
     } else if msg == WM_APP_REBIND_HOTKEY {
         // SAFETY: `lparam` is an owned `Box<std::sync::mpsc::Sender<(bool, Option<String>)>>` sent by rebind().
         unsafe {
-            let reply = Box::from_raw(lparam as *mut std::sync::mpsc::Sender<(bool, Option<String>)>);
+            let reply =
+                Box::from_raw(lparam as *mut std::sync::mpsc::Sender<(bool, Option<String>)>);
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const SuspendSenderBox;
             let res = if !ptr.is_null() {
                 let spec = (*ptr)
                     .desired_hotkey
                     .lock()
                     .map(|g| g.clone())
-                    .unwrap_or_else(|_| (MOD_CONTROL | MOD_SHIFT, u32::from(VK_SPACE), "CommandOrControl+Shift+Space".into()));
+                    .unwrap_or_else(|_| {
+                        (
+                            MOD_CONTROL | MOD_SHIFT,
+                            u32::from(VK_SPACE),
+                            "CommandOrControl+Shift+Space".into(),
+                        )
+                    });
                 let out = apply_hotkey_registration(hwnd, spec.0, spec.1, &spec.2);
                 if let Ok(mut g) = (*ptr).hotkey_status.lock() {
                     *g = out.clone();
@@ -449,9 +476,7 @@ fn write_clipboard_format_bytes(format_id: u32, bytes: &[u8]) -> Result<(), Stri
         unsafe {
             GlobalFree(hmem);
         }
-        return Err(format!(
-            "SetClipboardData failed for format {format_id}."
-        ));
+        return Err(format!("SetClipboardData failed for format {format_id}."));
     }
     Ok(())
 }

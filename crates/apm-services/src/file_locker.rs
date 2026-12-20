@@ -267,7 +267,11 @@ pub fn import_vault_file(
             cur_len = next_len;
         }
         writer.flush()?;
-        (chunk_idx, actual_plain_bytes, hex::encode(hasher.finalize()))
+        (
+            chunk_idx,
+            actual_plain_bytes,
+            hex::encode(hasher.finalize()),
+        )
     };
 
     if let Err(e) = fs::rename(&part_path, &blob_path) {

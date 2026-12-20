@@ -102,7 +102,10 @@ pub async fn backup_codes_copy(
             .into_iter()
             .find(|c| c.id == code_id)
             .ok_or_else(|| IpcError::new("NOT_FOUND", "Backup code not found"))?;
-        (zeroize::Zeroizing::new(item.code.clone()), st.clipboard.clone())
+        (
+            zeroize::Zeroizing::new(item.code.clone()),
+            st.clipboard.clone(),
+        )
     };
     let (ttl, generation) = clipboard
         .copy_secret(

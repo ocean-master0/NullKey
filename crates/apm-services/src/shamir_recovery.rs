@@ -185,11 +185,8 @@ pub fn generate_shamir_recovery_kit(
             &fp,
             &created_at_utc,
         )?;
-        let tmp_pdf = std::path::PathBuf::from(format!(
-            "{}.tmp.{}",
-            dest.display(),
-            uuid::Uuid::new_v4()
-        ));
+        let tmp_pdf =
+            std::path::PathBuf::from(format!("{}.tmp.{}", dest.display(), uuid::Uuid::new_v4()));
         if let Err(e) = std::fs::write(&tmp_pdf, &pdf_bytes) {
             let _ = std::fs::remove_file(&tmp_pdf);
             return Err(e.into());

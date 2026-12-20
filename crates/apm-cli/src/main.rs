@@ -260,13 +260,11 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 "mldsa65_vk_b64": STANDARD.encode(&sig.verifying_key().mldsa65_vk),
                 "ed25519_vk_b64": STANDARD.encode(sig.verifying_key().ed25519_vk),
             });
-            let secret_json = Zeroizing::new(
-                serde_json::to_vec(&serde_json::json!({
-                    "version": "3.0",
-                    "kem_secret_b64": STANDARD.encode(&*kem_secret),
-                    "sig_secret_b64": STANDARD.encode(&*sig_secret),
-                }))?,
-            );
+            let secret_json = Zeroizing::new(serde_json::to_vec(&serde_json::json!({
+                "version": "3.0",
+                "kem_secret_b64": STANDARD.encode(&*kem_secret),
+                "sig_secret_b64": STANDARD.encode(&*sig_secret),
+            }))?);
             let sealed_secret = encrypt_pq_file(&secret_json, &pass)?;
 
             let pub_path = out_dir.join("pq_public.json");

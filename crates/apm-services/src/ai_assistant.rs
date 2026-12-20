@@ -436,7 +436,11 @@ impl AiAssistant {
             } else {
                 "ollama_ai"
             };
-            for line in resp.lines().map(str::trim).filter(|l| is_valid_password_candidate(l)) {
+            for line in resp
+                .lines()
+                .map(str::trim)
+                .filter(|l| is_valid_password_candidate(l))
+            {
                 if suggestions.len() >= 3 {
                     break;
                 }

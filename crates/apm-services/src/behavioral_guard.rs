@@ -786,7 +786,10 @@ impl BehavioralRuntime {
             .and_then(|dev| dev.score_window(&features, self.mode.z_multiplier()));
 
         let Some((window_match, z_bar)) = score_opt else {
-            if self.trust_score >= 78.0 && self.cusum_score < 1.0 && self.current_risk_penalty(100.0) == 0.0 {
+            if self.trust_score >= 78.0
+                && self.cusum_score < 1.0
+                && self.current_risk_penalty(100.0) == 0.0
+            {
                 self.profile
                     .devices
                     .entry(win.device_class)
@@ -1121,7 +1124,12 @@ mod tests {
         .to_string();
         let parsed: BehavioralProfile = serde_json::from_str(&v1_json).unwrap();
         assert_eq!(parsed.devices[&DeviceClass::Mouse].active_windows, 35);
-        assert!(parsed.devices[&DeviceClass::Mouse].extra_stats.iter().all(|s| s.is_none()));
+        assert!(
+            parsed.devices[&DeviceClass::Mouse]
+                .extra_stats
+                .iter()
+                .all(|s| s.is_none())
+        );
         assert!(parsed.unlock_flight_std_stat.is_none());
     }
 
@@ -1217,16 +1225,13 @@ mod tests {
     fn unlock_cadence_mismatch_tightens_initial_trust_and_fast_burst_penalizes_at_three() {
         let mut profile = build_calibrated_profile();
         for _ in 0..8 {
-            profile
-                .unlock_keystroke_stats[0]
+            profile.unlock_keystroke_stats[0]
                 .get_or_insert_with(FeatureStat::default)
                 .update(90.0);
-            profile
-                .unlock_keystroke_stats[1]
+            profile.unlock_keystroke_stats[1]
                 .get_or_insert_with(FeatureStat::default)
                 .update(15.0);
-            profile
-                .unlock_keystroke_stats[2]
+            profile.unlock_keystroke_stats[2]
                 .get_or_insert_with(FeatureStat::default)
                 .update(120.0);
             profile

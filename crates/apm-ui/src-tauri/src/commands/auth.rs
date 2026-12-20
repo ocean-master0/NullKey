@@ -105,7 +105,11 @@ pub async fn auth_create_vault(
     let secret = Zeroizing::new(master_password);
     let (cfg, start_epoch, start_profile) = {
         let st = state.0.read().await;
-        (st.config.clone(), st.lock_epoch, st.active_profile_id.clone())
+        (
+            st.config.clone(),
+            st.lock_epoch,
+            st.active_profile_id.clone(),
+        )
     };
     let session = tokio::task::spawn_blocking(move || VaultSession::create_new(&cfg, &secret))
         .await
@@ -141,8 +145,14 @@ pub async fn auth_unlock(
     let secret = Zeroizing::new(master_password);
     let (cfg, start_epoch, start_profile) = {
         let mut st = state.0.write().await;
-        st.active_tracker_mut().check_ready().map_err(IpcError::from)?;
-        (st.config.clone(), st.lock_epoch, st.active_profile_id.clone())
+        st.active_tracker_mut()
+            .check_ready()
+            .map_err(IpcError::from)?;
+        (
+            st.config.clone(),
+            st.lock_epoch,
+            st.active_profile_id.clone(),
+        )
     };
 
     // Run blocking Argon2id KDF & optional V1 migration off `state.0.write()` (`BUG-043`).

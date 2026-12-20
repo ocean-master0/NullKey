@@ -165,8 +165,7 @@ fn argon2_bounds_and_pq_file_header_aad_reject_tampering_and_dos() {
     assert!(validate_argon2_bounds(65_536, 3, 1).is_ok());
 
     let pepper = [0x33u8; 32];
-    let (_keys, mut sealed) =
-        UnlockedVaultKeys::generate_new("Strong!Pass#2026", &pepper).unwrap();
+    let (_keys, mut sealed) = UnlockedVaultKeys::generate_new("Strong!Pass#2026", &pepper).unwrap();
     let mut kdf: Argon2ParamsConfig = serde_json::from_str(&sealed.kdf_params_json).unwrap();
     kdf.m_cost_kib = u32::MAX;
     sealed.kdf_params_json = serde_json::to_string(&kdf).unwrap();
@@ -199,8 +198,8 @@ fn v1_legacy_decoder_handles_short_and_malformed_fernet_without_oob_panic() {
 #[test]
 fn nkfile_chunk_roundtrip_header_bounds_and_aad_tamper_resistance() {
     use apm_crypto::file_cipher::{
-        DEFAULT_FILE_CHUNK_SIZE, decode_nkfile_header, derive_vault_file_key,
-        encode_nkfile_header, open_file_chunk, seal_file_chunk,
+        DEFAULT_FILE_CHUNK_SIZE, decode_nkfile_header, derive_vault_file_key, encode_nkfile_header,
+        open_file_chunk, seal_file_chunk,
     };
 
     let dek = [0x44u8; 32];

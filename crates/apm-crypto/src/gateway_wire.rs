@@ -15,9 +15,8 @@ fn push_length_prefixed(out: &mut Vec<u8>, bytes: &[u8]) {
 
 /// Canonical length-prefixed v3.0 request AAD binding `device_id` and `request_id`.
 pub fn v3_request_aad(device_id: &str, request_id: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(
-        GATEWAY_V3_AAD_PREFIX.len() + 8 + device_id.len() + request_id.len(),
-    );
+    let mut out =
+        Vec::with_capacity(GATEWAY_V3_AAD_PREFIX.len() + 8 + device_id.len() + request_id.len());
     out.extend_from_slice(GATEWAY_V3_AAD_PREFIX);
     push_length_prefixed(&mut out, device_id.as_bytes());
     push_length_prefixed(&mut out, request_id.as_bytes());

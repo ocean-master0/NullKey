@@ -359,16 +359,17 @@ impl LoadedSshKey {
                 let rsa_key = RsaPrivateKey::from_pkcs8_der(der).map_err(|e| {
                     ServiceError::SshAgent(format!("failed to decode RSA PKCS#8 key: {e}"))
                 })?;
-            let (algo_name, sig_bytes): (&[u8], Vec<u8>) = if (flags & SSH_AGENT_RSA_SHA2_512) != 0 {
-                let signer = RsaSigningKey::<Sha512>::new(rsa_key);
-                (b"rsa-sha2-512", RsaSigner::sign(&signer, message).to_vec())
-            } else if (flags & SSH_AGENT_RSA_SHA2_256) != 0 {
-                let signer = RsaSigningKey::<Sha256>::new(rsa_key);
-                (b"rsa-sha2-256", RsaSigner::sign(&signer, message).to_vec())
-            } else {
-                let signer = RsaSigningKey::<Sha1>::new(rsa_key);
-                (b"ssh-rsa", RsaSigner::sign(&signer, message).to_vec())
-            };
+                let (algo_name, sig_bytes): (&[u8], Vec<u8>) =
+                    if (flags & SSH_AGENT_RSA_SHA2_512) != 0 {
+                        let signer = RsaSigningKey::<Sha512>::new(rsa_key);
+                        (b"rsa-sha2-512", RsaSigner::sign(&signer, message).to_vec())
+                    } else if (flags & SSH_AGENT_RSA_SHA2_256) != 0 {
+                        let signer = RsaSigningKey::<Sha256>::new(rsa_key);
+                        (b"rsa-sha2-256", RsaSigner::sign(&signer, message).to_vec())
+                    } else {
+                        let signer = RsaSigningKey::<Sha1>::new(rsa_key);
+                        (b"ssh-rsa", RsaSigner::sign(&signer, message).to_vec())
+                    };
                 let mut blob = Vec::with_capacity(4 + algo_name.len() + 4 + sig_bytes.len());
                 write_string(&mut blob, algo_name);
                 write_string(&mut blob, &sig_bytes);
@@ -458,9 +459,11 @@ fn parse_ssh_private_key_bytes(raw: &[u8]) -> Result<ParsedSshKey> {
 
     if trimmed.contains("-----BEGIN PRIVATE KEY-----") {
         let b64 = extract_pem_body(trimmed, "PRIVATE KEY")?;
-        let der = Zeroizing::new(STANDARD.decode(b64).map_err(|e| {
-            ServiceError::SshAgent(format!("invalid PKCS#8 base64: {e}"))
-        })?);
+        let der = Zeroizing::new(
+            STANDARD
+                .decode(b64)
+                .map_err(|e| ServiceError::SshAgent(format!("invalid PKCS#8 base64: {e}")))?,
+        );
         if let Some((pk, seed)) = try_parse_ed25519_pkcs8_der(&der) {
             return Ok(build_ed25519_parsed(&pk, seed, String::new()));
         }
@@ -479,12 +482,13 @@ fn parse_ssh_private_key_bytes(raw: &[u8]) -> Result<ParsedSshKey> {
             ));
         }
         let b64 = extract_pem_body(trimmed, "RSA PRIVATE KEY")?;
-        let pkcs1_der = Zeroizing::new(STANDARD.decode(b64).map_err(|e| {
-            ServiceError::SshAgent(format!("invalid PKCS#1 base64: {e}"))
-        })?);
-        let rsa_key = RsaPrivateKey::from_pkcs1_der(&pkcs1_der).map_err(|e| {
-            ServiceError::SshAgent(format!("invalid PKCS#1 RSA private key: {e}"))
-        })?;
+        let pkcs1_der = Zeroizing::new(
+            STANDARD
+                .decode(b64)
+                .map_err(|e| ServiceError::SshAgent(format!("invalid PKCS#1 base64: {e}")))?,
+        );
+        let rsa_key = RsaPrivateKey::from_pkcs1_der(&pkcs1_der)
+            .map_err(|e| ServiceError::SshAgent(format!("invalid PKCS#1 RSA private key: {e}")))?;
         let pkcs8_doc = rsa_key.to_pkcs8_der().map_err(|e| {
             ServiceError::SshAgent(format!("failed to convert RSA PKCS#1 to PKCS#8: {e}"))
         })?;
@@ -671,11 +675,7 @@ fn boxed_uint_to_mpint(val: &BoxedUint) -> Vec<u8> {
     }
 }
 
-fn build_ed25519_parsed(
-    pk: &[u8; 32],
-    seed: Zeroizing<[u8; 32]>,
-    comment: String,
-) -> ParsedSshKey {
+fn build_ed25519_parsed(pk: &[u8; 32], seed: Zeroizing<[u8; 32]>, comment: String) -> ParsedSshKey {
     let mut public_blob = Vec::with_capacity(4 + 11 + 4 + 32);
     write_string(&mut public_blob, b"ssh-ed25519");
     write_string(&mut public_blob, pk);
@@ -919,7 +919,8 @@ impl SshAgentHandle {
             win32_pipe_acl::OwnerSecurityDescriptor::for_current_user()
                 .map_err(ServiceError::SshAgent)?,
         );
-        let first_server = bind_first_pipe_instance(pipe_path, &sd).map_err(ServiceError::SshAgent)?;
+        let first_server =
+            bind_first_pipe_instance(pipe_path, &sd).map_err(ServiceError::SshAgent)?;
         Ok(Self::spawn_accept_loop(
             SshPipeMode::NullKeyOnly,
             pipe_path.to_string(),
@@ -994,7 +995,7 @@ impl SshAgentHandle {
                 let (caller_pid, caller_process) = {
                     use std::os::windows::io::AsRawHandle;
                     win32_pipe_acl::lookup_pipe_client_process(
-                        connected_server.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE,
+                        connected_server.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE
                     )
                 };
 
@@ -1216,7 +1217,9 @@ mod tests {
     use crate::file_locker::import_vault_file;
     use apm_core::config::PathConfig;
     use apm_core::db::Database;
-    use ed25519_dalek::{Signature as EdSignature, Verifier as EdVerifier, VerifyingKey as EdVerifyingKey};
+    use ed25519_dalek::{
+        Signature as EdSignature, Verifier as EdVerifier, VerifyingKey as EdVerifyingKey,
+    };
     use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey as RsaVerifyingKey};
     use rsa::traits::{PrivateKeyParts, PublicKeyParts};
     use std::sync::atomic::AtomicBool;
@@ -1335,8 +1338,8 @@ mod tests {
 
         let src_path = dir.path().join("id_ed25519");
         std::fs::write(&src_path, pem.as_bytes()).expect("write src");
-        let summary =
-            import_vault_file(&db, &paths, &dek, &src_path, "test ssh key", false).expect("import locker");
+        let summary = import_vault_file(&db, &paths, &dek, &src_path, "test ssh key", false)
+            .expect("import locker");
         db.update_vault_file_ssh_policy(
             &summary.file.id,
             true,
@@ -1351,9 +1354,15 @@ mod tests {
         assert_eq!(keys.len(), 1);
 
         let stats = AgentRuntimeStats::default();
-        let id_resp =
-            handle_agent_message(&[SSH_AGENTC_REQUEST_IDENTITIES], &keys, None, &stats, None, None)
-                .await;
+        let id_resp = handle_agent_message(
+            &[SSH_AGENTC_REQUEST_IDENTITIES],
+            &keys,
+            None,
+            &stats,
+            None,
+            None,
+        )
+        .await;
         assert_eq!(id_resp[0], SSH_AGENT_IDENTITIES_ANSWER);
         let mut cur = 1usize;
         let count = read_u32(&id_resp, &mut cur).expect("count");
@@ -1368,8 +1377,7 @@ mod tests {
         write_u32(&mut sign_req, 0);
 
         let sign_resp =
-            handle_agent_message(&sign_req, &keys, None, &stats, Some(42), Some("git.exe"))
-                .await;
+            handle_agent_message(&sign_req, &keys, None, &stats, Some(42), Some("git.exe")).await;
         assert_eq!(sign_resp[0], SSH_AGENT_SIGN_RESPONSE);
         let mut scur = 1usize;
         let sig_envelope = read_string(&sign_resp, &mut scur).expect("sig envelope");
@@ -1380,8 +1388,9 @@ mod tests {
         );
         let raw_sig = read_string(sig_envelope, &mut ecur).expect("sig bytes");
         let sig = EdSignature::from_slice(raw_sig).expect("valid 64B ed25519 sig");
-        let vk = EdVerifyingKey::from_bytes(&EdSigningKey::from_bytes(&seed).verifying_key().to_bytes())
-            .expect("vk");
+        let vk =
+            EdVerifyingKey::from_bytes(&EdSigningKey::from_bytes(&seed).verifying_key().to_bytes())
+                .expect("vk");
         vk.verify_strict(payload_to_sign, &sig)
             .expect("signature must verify");
         assert_eq!(stats.sign_count.load(Ordering::Relaxed), 1);
@@ -1425,8 +1434,8 @@ mod tests {
             write_string(&mut req, msg);
             write_u32(&mut req, flag);
             let stats = AgentRuntimeStats::default();
-            let resp = handle_agent_message(&req, &[Arc::clone(&key)], None, &stats, None, None)
-                .await;
+            let resp =
+                handle_agent_message(&req, &[Arc::clone(&key)], None, &stats, None, None).await;
             assert_eq!(resp[0], SSH_AGENT_SIGN_RESPONSE);
             let mut cur = 1usize;
             let env = read_string(&resp, &mut cur).expect("env");
@@ -1470,23 +1479,36 @@ mod tests {
 
         let stats = AgentRuntimeStats::default();
         // No confirmer + require_confirm => fail closed.
-        let r_none = handle_agent_message(&req, &[Arc::clone(&key)], None, &stats, None, None).await;
+        let r_none =
+            handle_agent_message(&req, &[Arc::clone(&key)], None, &stats, None, None).await;
         assert_eq!(r_none, vec![SSH_AGENT_FAILURE]);
 
         let deny_conf = StaticConfirmer {
             allow: AtomicBool::new(false),
         };
-        let r_deny =
-            handle_agent_message(&req, &[Arc::clone(&key)], Some(&deny_conf), &stats, Some(10), None)
-                .await;
+        let r_deny = handle_agent_message(
+            &req,
+            &[Arc::clone(&key)],
+            Some(&deny_conf),
+            &stats,
+            Some(10),
+            None,
+        )
+        .await;
         assert_eq!(r_deny, vec![SSH_AGENT_FAILURE]);
 
         let allow_conf = StaticConfirmer {
             allow: AtomicBool::new(true),
         };
-        let r_allow =
-            handle_agent_message(&req, &[Arc::clone(&key)], Some(&allow_conf), &stats, Some(10), None)
-                .await;
+        let r_allow = handle_agent_message(
+            &req,
+            &[Arc::clone(&key)],
+            Some(&allow_conf),
+            &stats,
+            Some(10),
+            None,
+        )
+        .await;
         assert_eq!(r_allow[0], SSH_AGENT_SIGN_RESPONSE);
     }
 
@@ -1554,10 +1576,16 @@ mod tests {
         framed.extend_from_slice(&sign_body);
         client.write_all(&framed).await.expect("write sign");
 
-        client.read_exact(&mut len_buf).await.expect("read sign len");
+        client
+            .read_exact(&mut len_buf)
+            .await
+            .expect("read sign len");
         let s_len = u32::from_be_bytes(len_buf) as usize;
         let mut s_resp = vec![0u8; s_len];
-        client.read_exact(&mut s_resp).await.expect("read sign body");
+        client
+            .read_exact(&mut s_resp)
+            .await
+            .expect("read sign body");
         assert_eq!(s_resp[0], SSH_AGENT_SIGN_RESPONSE);
 
         let st = handle.status(true).await;

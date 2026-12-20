@@ -79,7 +79,11 @@ pub async fn recovery_unlock_with_shares(
     let (cfg, start_epoch, start_profile) = {
         let mut st = state.0.write().await;
         st.active_tracker_mut().check_ready()?;
-        (st.config.clone(), st.lock_epoch, st.active_profile_id.clone())
+        (
+            st.config.clone(),
+            st.lock_epoch,
+            st.active_profile_id.clone(),
+        )
     };
     let shares_owned = shares.clone();
     // Run blocking Shamir + Argon2id KDF off `state.0.write()` (`BUG-043`).

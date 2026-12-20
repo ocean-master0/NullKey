@@ -138,8 +138,11 @@ mod tests {
     fn shreds_readonly_sensitive_file_cleanly() {
         let dir = TempDir::new().unwrap();
         let ro_csv = dir.path().join("readonly_export.csv");
-        fs::write(&ro_csv, b"name,url,username,password\nSite,https://a.com,u,Secret123")
-            .unwrap();
+        fs::write(
+            &ro_csv,
+            b"name,url,username,password\nSite,https://a.com,u,Secret123",
+        )
+        .unwrap();
         let mut perms = fs::metadata(&ro_csv).unwrap().permissions();
         perms.set_readonly(true);
         fs::set_permissions(&ro_csv, perms).unwrap();

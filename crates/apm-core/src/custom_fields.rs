@@ -132,8 +132,12 @@ pub fn replace_custom_fields_on_tx(
             ));
         }
         let enc_label = encrypt_v3_field_b64(label, vault_dek, CTX_CUSTOM_FIELDS, &aad_label)?;
-        let enc_value =
-            encrypt_v3_field_b64(field.value.as_str(), vault_dek, CTX_CUSTOM_FIELDS, &aad_value)?;
+        let enc_value = encrypt_v3_field_b64(
+            field.value.as_str(),
+            vault_dek,
+            CTX_CUSTOM_FIELDS,
+            &aad_value,
+        )?;
         let id = Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO entry_custom_fields (

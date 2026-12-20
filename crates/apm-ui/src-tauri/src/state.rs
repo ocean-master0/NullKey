@@ -265,7 +265,8 @@ impl AppState {
         });
         let _ = config.paths.ensure_dirs();
 
-        let prefs = Self::read_profile_ui_prefs(&active_base_dir, config.security.auto_lock_minutes);
+        let prefs =
+            Self::read_profile_ui_prefs(&active_base_dir, config.security.auto_lock_minutes);
 
         let model_dir = registry
             .shared_ai_model_dir

@@ -315,7 +315,9 @@ pub fn save_password(
 ) -> Result<i64> {
     let mut conn = db.lock_conn()?;
     let tx = conn.transaction()?;
-    let row_id = save_password_on_tx(&tx, vault_dek, website, username, password, notes, overwrite)?;
+    let row_id = save_password_on_tx(
+        &tx, vault_dek, website, username, password, notes, overwrite,
+    )?;
     tx.commit()?;
     Ok(row_id)
 }

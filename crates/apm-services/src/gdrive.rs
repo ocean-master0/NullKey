@@ -461,11 +461,15 @@ impl GoogleDriveClient {
         let (code, returned_state) = loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return Err(ServiceError::GoogleDrive("OAuth loopback callback timed out".into()));
+                return Err(ServiceError::GoogleDrive(
+                    "OAuth loopback callback timed out".into(),
+                ));
             }
             let (mut stream, _) = tokio::time::timeout(remaining, listener.accept())
                 .await
-                .map_err(|_| ServiceError::GoogleDrive("OAuth loopback callback timed out".into()))??;
+                .map_err(|_| {
+                    ServiceError::GoogleDrive("OAuth loopback callback timed out".into())
+                })??;
 
             let mut line = String::new();
             let reader = BufReader::new(&mut stream);
@@ -481,7 +485,9 @@ impl GoogleDriveClient {
             };
             if callback_url.path() != "/callback" {
                 let _ = stream
-                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
                     .await;
                 continue;
             }
@@ -729,7 +735,11 @@ impl GoogleDriveClient {
     }
 
     /// Upload an already sealed `.pqbak` byte buffer (`BUG-037` lets background worker build it off-lock).
-    pub async fn upload_presealed_pqbak(&mut self, pqbak: Vec<u8>, file_name: &str) -> Result<String> {
+    pub async fn upload_presealed_pqbak(
+        &mut self,
+        pqbak: Vec<u8>,
+        file_name: &str,
+    ) -> Result<String> {
         validate_drive_filename(file_name)?;
         let folder_id = self.ensure_app_folder().await?;
         let existing = self.find_file(file_name).await?;

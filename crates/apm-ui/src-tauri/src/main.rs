@@ -184,8 +184,12 @@ fn main() {
                 while let Some(ev) = suspend_rx.recv().await {
                     match ev {
                         platform::SleepOrSessionEvent::SystemSuspend => {
-                            lock_vault_and_wipe(&shared_suspend, Some(&handle_suspend), "system_suspend")
-                                .await;
+                            lock_vault_and_wipe(
+                                &shared_suspend,
+                                Some(&handle_suspend),
+                                "system_suspend",
+                            )
+                            .await;
                         }
                         platform::SleepOrSessionEvent::WorkstationLock => {
                             let enabled = shared_suspend.read().await.lock_on_win_lock;

@@ -162,7 +162,12 @@ pub async fn security_copy_secret(
         .filter(|s| !s.is_empty())
         .unwrap_or("Protected secret");
     let (ttl, generation) = clipboard
-        .copy_secret(&secret_z, clean_label, DEFAULT_CLIPBOARD_CLEAR_SECS, Some(app))
+        .copy_secret(
+            &secret_z,
+            clean_label,
+            DEFAULT_CLIPBOARD_CLEAR_SECS,
+            Some(app),
+        )
         .map_err(|e| IpcError::new("CLIPBOARD_ERROR", e))?;
     Ok(CopySecretResponse {
         copied: true,

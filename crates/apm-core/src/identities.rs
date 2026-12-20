@@ -126,28 +126,42 @@ impl IdentityPayload {
                     )));
                 }
             }
-            Self::GovId { full_name, id_number, .. } => {
+            Self::GovId {
+                full_name,
+                id_number,
+                ..
+            } => {
                 if full_name.trim().is_empty() && id_number.trim().is_empty() {
                     return Err(VaultError::Validation(
                         "Gov ID requires a holder name or document number".into(),
                     ));
                 }
             }
-            Self::Passport { full_name, passport_number, .. } => {
+            Self::Passport {
+                full_name,
+                passport_number,
+                ..
+            } => {
                 if full_name.trim().is_empty() && passport_number.trim().is_empty() {
                     return Err(VaultError::Validation(
                         "Passport requires a holder name or passport number".into(),
                     ));
                 }
             }
-            Self::DriverLicense { full_name, license_number, .. } => {
+            Self::DriverLicense {
+                full_name,
+                license_number,
+                ..
+            } => {
                 if full_name.trim().is_empty() && license_number.trim().is_empty() {
                     return Err(VaultError::Validation(
                         "Driver license requires a holder name or license number".into(),
                     ));
                 }
             }
-            Self::Address { full_name, line1, .. } => {
+            Self::Address {
+                full_name, line1, ..
+            } => {
                 if full_name.trim().is_empty() && line1.trim().is_empty() {
                     return Err(VaultError::Validation(
                         "Address requires a recipient name or street line".into(),
@@ -359,9 +373,10 @@ pub fn save_identity(
     payload.validate()?;
     let kind = payload.kind();
     let subtitle = payload.subtitle();
-    let payload_json = Zeroizing::new(serde_json::to_string(payload).map_err(|e| {
-        VaultError::Storage(format!("failed to serialize identity payload: {e}"))
-    })?);
+    let payload_json =
+        Zeroizing::new(serde_json::to_string(payload).map_err(|e| {
+            VaultError::Storage(format!("failed to serialize identity payload: {e}"))
+        })?);
     let blind_idx = compute_blind_index(vault_dek, CTX_VAULT_IDENTITY, title)?;
 
     let mut conn = db.lock_conn()?;
@@ -396,8 +411,12 @@ pub fn save_identity(
         }
     };
 
-    let enc_title =
-        encrypt_v3_field_b64(title, vault_dek, CTX_VAULT_IDENTITY, &identity_aad("title", &row_id))?;
+    let enc_title = encrypt_v3_field_b64(
+        title,
+        vault_dek,
+        CTX_VAULT_IDENTITY,
+        &identity_aad("title", &row_id),
+    )?;
     let enc_subtitle = encrypt_v3_field_b64(
         &subtitle,
         vault_dek,
@@ -578,7 +597,9 @@ pub fn delete_identity(db: &Database, id: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::custom_fields::{CustomFieldInput, CustomFieldType, list_custom_fields, replace_custom_fields};
+    use crate::custom_fields::{
+        CustomFieldInput, CustomFieldType, list_custom_fields, replace_custom_fields,
+    };
     use tempfile::TempDir;
 
     #[test]
@@ -627,10 +648,16 @@ mod tests {
         assert_eq!(summaries.len(), 2);
 
         let dec_wifi = get_decrypted_identity(&db, &dek, &wifi_id).unwrap();
-        assert_eq!(dec_wifi.payload.get_field("ssid_password"), Some("WifiSecret#2026"));
+        assert_eq!(
+            dec_wifi.payload.get_field("ssid_password"),
+            Some("WifiSecret#2026")
+        );
 
         let dec_pass = get_decrypted_identity(&db, &dek, &id_card).unwrap();
-        assert_eq!(dec_pass.payload.get_field("document_number"), Some("Z1234567"));
+        assert_eq!(
+            dec_pass.payload.get_field("document_number"),
+            Some("Z1234567")
+        );
 
         replace_custom_fields(
             &db,

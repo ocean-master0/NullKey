@@ -152,7 +152,10 @@ fn native_v2_unlock_fails_closed_when_pepper_missing() {
     let err = VaultSession::unlock(&cfg, "Valid!Master#Pass2026")
         .err()
         .expect("unlock without pepper.key must fail");
-    assert!(!pepper_path.exists(), "missing pepper.key must never be silently recreated");
+    assert!(
+        !pepper_path.exists(),
+        "missing pepper.key must never be silently recreated"
+    );
     assert!(err.to_string().contains("pepper"));
 }
 

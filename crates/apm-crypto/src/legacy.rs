@@ -214,7 +214,8 @@ pub fn decrypt_v1_file(
             let ct = &encrypted_data[17 + V1_NONCE_LEN..];
             let key = derive_v1_pbkdf2_key(password, salt, pbkdf2_iterations, b"vault")?;
             if let Ok(pt) = aes256_gcm_decrypt(&key, nonce, ct, b"") {
-                let s = String::from_utf8(pt.to_vec()).map_err(|_| CryptoError::DecryptionFailed)?;
+                let s =
+                    String::from_utf8(pt.to_vec()).map_err(|_| CryptoError::DecryptionFailed)?;
                 return Ok(Zeroizing::new(s));
             }
         }

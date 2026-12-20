@@ -8,8 +8,6 @@ use std::time::{Duration, Instant};
 use apm_core::fs_security::{replace_file_safely, restrict_file_to_owner};
 use apm_core::logging::{log_security_event, log_sensitive_operation};
 use apm_crypto::memlock::{constant_time_eq, random_bytes};
-use chrono::Utc;
-use sha2::{Digest, Sha256};
 use axum::Router;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -17,7 +15,9 @@ use axum::response::{Html, IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::Child;
@@ -44,8 +44,7 @@ pub const TUNNEL_START_TIMEOUT_SECS: u64 = 25;
 pub const MAX_CLOUDFLARED_BYTES: u64 = 128 * 1024 * 1024;
 const CLOUDFLARED_RELEASE_API_URL: &str =
     "https://api.github.com/repos/cloudflare/cloudflared/releases/latest";
-const CLOUDFLARED_WIN_PREFIX: &str =
-    "https://github.com/cloudflare/cloudflared/releases/download/";
+const CLOUDFLARED_WIN_PREFIX: &str = "https://github.com/cloudflare/cloudflared/releases/download/";
 
 pub static EMBEDDED_WASM_BYTES: &[u8] = include_bytes!("../assets/wasm_share.wasm");
 
@@ -214,7 +213,10 @@ fn remaining_ms(now: Instant, deadline: Instant) -> u64 {
     if now >= deadline {
         0
     } else {
-        deadline.duration_since(now).as_millis().min(u64::MAX as u128) as u64
+        deadline
+            .duration_since(now)
+            .as_millis()
+            .min(u64::MAX as u128) as u64
     }
 }
 
@@ -253,7 +255,11 @@ impl ShareStore {
         }
     }
 
-    fn finish_share(&mut self, share_id: &str, status: ShareLifecycleStatus) -> Option<StoredShare> {
+    fn finish_share(
+        &mut self,
+        share_id: &str,
+        status: ShareLifecycleStatus,
+    ) -> Option<StoredShare> {
         let removed = self.shares.remove(share_id)?;
         self.otps.remove(share_id);
         self.attempts.remove(share_id);
@@ -317,7 +323,12 @@ impl ShareStore {
             .count()
     }
 
-    fn build_admin_entry(&self, share_id: &str, share: &StoredShare, now: Instant) -> ShareAdminEntryView {
+    fn build_admin_entry(
+        &self,
+        share_id: &str,
+        share: &StoredShare,
+        now: Instant,
+    ) -> ShareAdminEntryView {
         let otp_rec = self.otps.get(share_id).filter(|o| now < o.expires_at);
         let attempt = self.attempts.get(share_id);
         let lock_rem_secs = attempt
@@ -642,7 +653,12 @@ impl SharingService {
         };
         let otp_match_link = matches!(options.otp_expiry_mode, OtpExpiryMode::MatchLinkExpiry);
         let label = sanitize_share_label(options.label.as_deref());
-        let item_summary = sanitize_share_label(options.item_summary.as_deref().or(Some("Encrypted Payload")));
+        let item_summary = sanitize_share_label(
+            options
+                .item_summary
+                .as_deref()
+                .or(Some("Encrypted Payload")),
+        );
 
         if !self.is_running() {
             self.start_service(false).await?;
@@ -671,7 +687,10 @@ impl SharingService {
             None => (local_base.clone(), false),
         };
 
-        let link = Zeroizing::new(format!("{primary_base}/view/{share_id}#{}", *encryption_key));
+        let link = Zeroizing::new(format!(
+            "{primary_base}/view/{share_id}#{}",
+            *encryption_key
+        ));
         let local_link = if public_available {
             Some(format!("{local_base}/view/{share_id}#{}", *encryption_key))
         } else {
@@ -821,7 +840,9 @@ impl SharingService {
         let max_deadline = share.created_at + Duration::from_secs(MAX_LINK_EXPIRY_SECONDS);
         let proposed = share.expires_at + Duration::from_secs(add_seconds);
         let new_deadline = proposed.min(max_deadline);
-        let actual_added = new_deadline.saturating_duration_since(share.expires_at).as_secs();
+        let actual_added = new_deadline
+            .saturating_duration_since(share.expires_at)
+            .as_secs();
         share.expires_at = new_deadline;
         share.expires_at_unix += actual_added as i64;
         let match_link = share.otp_match_link;
@@ -1082,7 +1103,13 @@ async fn handle_view_share(
                 let rem_ms = remaining_ms(now, share.expires_at);
                 let otp_rem_ms = remaining_ms(now, otp.expires_at);
                 let views_rem = share.max_views.saturating_sub(share.views_used);
-                Some((guard.pbkdf2_iterations, rem_ms, otp_rem_ms, total_ms, views_rem))
+                Some((
+                    guard.pbkdf2_iterations,
+                    rem_ms,
+                    otp_rem_ms,
+                    total_ms,
+                    views_rem,
+                ))
             }
             _ => None,
         }
@@ -1104,8 +1131,14 @@ async fn handle_view_share(
         return resp;
     };
 
-    let html =
-        render_otp_wasm_page_with_timer(&share_id, pbkdf2_iterations, rem_ms, otp_rem_ms, total_ms, views_rem);
+    let html = render_otp_wasm_page_with_timer(
+        &share_id,
+        pbkdf2_iterations,
+        rem_ms,
+        otp_rem_ms,
+        total_ms,
+        views_rem,
+    );
     let mut resp = (StatusCode::OK, Html(html)).into_response();
     let headers = resp.headers_mut();
     headers.insert(
@@ -1161,7 +1194,11 @@ async fn handle_verify_otp(
 
     let now = Instant::now();
     let Ok(mut guard) = store.lock() else {
-        return err_resp(StatusCode::INTERNAL_SERVER_ERROR, "Internal error".into(), None);
+        return err_resp(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal error".into(),
+            None,
+        );
     };
 
     if let Some(attempt) = guard.attempts.get(&share_id)
@@ -1177,7 +1214,11 @@ async fn handle_verify_otp(
     }
 
     let Some(share_expires) = guard.shares.get(&share_id).map(|s| s.expires_at) else {
-        return err_resp(StatusCode::NOT_FOUND, "Invalid or expired link".into(), None);
+        return err_resp(
+            StatusCode::NOT_FOUND,
+            "Invalid or expired link".into(),
+            None,
+        );
     };
 
     if now >= share_expires {
@@ -1226,7 +1267,10 @@ async fn handle_verify_otp(
     // Valid OTP: decrement remaining views; permanently burn once `views_used >= max_views`.
     let link_rem_ms = remaining_ms(now, share_expires);
     let (encrypted, views_remaining, consumed) = {
-        let share = guard.shares.get_mut(&share_id).expect("share checked above");
+        let share = guard
+            .shares
+            .get_mut(&share_id)
+            .expect("share checked above");
         share.views_used += 1;
         let rem = share.max_views.saturating_sub(share.views_used);
         (share.encrypted_data.to_string(), rem, rem == 0)
@@ -1505,8 +1549,14 @@ pub async fn install_cloudflared_binary() -> Result<PathBuf> {
             .filter(|v| !v.trim().is_empty())
             .unwrap_or(release_sha256);
 
-        download_and_verify_binary(&download_url, &dest, &expected_sha, MAX_CLOUDFLARED_BYTES, true)
-            .await?;
+        download_and_verify_binary(
+            &download_url,
+            &dest,
+            &expected_sha,
+            MAX_CLOUDFLARED_BYTES,
+            true,
+        )
+        .await?;
         log_sensitive_operation("Install Cloudflared CLI", true, &[]);
         Ok(dest)
     }
@@ -1543,9 +1593,7 @@ async fn start_cloudflare_tunnel(local_port: u16) -> std::result::Result<(String
             let mut sent = false;
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if !sent
-                    && let Some(url) = extract_cloudflare_url(&line)
-                {
+                if !sent && let Some(url) = extract_cloudflare_url(&line) {
                     let _ = tx_out.send(url).await;
                     sent = true;
                 }
@@ -1558,9 +1606,7 @@ async fn start_cloudflare_tunnel(local_port: u16) -> std::result::Result<(String
             let mut sent = false;
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if !sent
-                    && let Some(url) = extract_cloudflare_url(&line)
-                {
+                if !sent && let Some(url) = extract_cloudflare_url(&line) {
                     let _ = tx_err.send(url).await;
                     sent = true;
                 }

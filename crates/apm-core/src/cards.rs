@@ -249,16 +249,36 @@ pub fn save_card(db: &Database, vault_dek: &[u8; 32], input: CardInput<'_>) -> R
         }
     };
 
-    let enc_title = encrypt_v3_field_b64(title, vault_dek, CTX_VAULT_CARDS, &card_aad("title", &row_id))?;
-    let enc_brand = encrypt_v3_field_b64(brand, vault_dek, CTX_VAULT_CARDS, &card_aad("brand", &row_id))?;
-    let enc_last4 = encrypt_v3_field_b64(last4, vault_dek, CTX_VAULT_CARDS, &card_aad("last4", &row_id))?;
+    let enc_title = encrypt_v3_field_b64(
+        title,
+        vault_dek,
+        CTX_VAULT_CARDS,
+        &card_aad("title", &row_id),
+    )?;
+    let enc_brand = encrypt_v3_field_b64(
+        brand,
+        vault_dek,
+        CTX_VAULT_CARDS,
+        &card_aad("brand", &row_id),
+    )?;
+    let enc_last4 = encrypt_v3_field_b64(
+        last4,
+        vault_dek,
+        CTX_VAULT_CARDS,
+        &card_aad("last4", &row_id),
+    )?;
     let enc_cardholder = encrypt_v3_field_b64(
         cardholder,
         vault_dek,
         CTX_VAULT_CARDS,
         &card_aad("cardholder", &row_id),
     )?;
-    let enc_number = encrypt_v3_field_b64(&digits, vault_dek, CTX_VAULT_CARDS, &card_aad("number", &row_id))?;
+    let enc_number = encrypt_v3_field_b64(
+        &digits,
+        vault_dek,
+        CTX_VAULT_CARDS,
+        &card_aad("number", &row_id),
+    )?;
     let enc_exp_month = encrypt_v3_field_b64(
         &exp_month,
         vault_dek,
@@ -371,23 +391,46 @@ pub fn list_card_summaries(db: &Database, vault_dek: &[u8; 32]) -> Result<Vec<Ca
     let mut out = Vec::new();
     for row in rows {
         let (id, enc_title, enc_brand, enc_last4, enc_m, enc_y, enc_holder, updated_at) = row?;
-        let title = decrypt_v3_field_b64(&enc_title, vault_dek, CTX_VAULT_CARDS, &card_aad("title", &id))
-            .map(|z| z.to_string())
-            .unwrap_or_else(|_| "<Encrypted Card>".into());
-        let brand = decrypt_v3_field_b64(&enc_brand, vault_dek, CTX_VAULT_CARDS, &card_aad("brand", &id))
-            .map(|z| z.to_string())
-            .unwrap_or_else(|_| "Card".into());
-        let last4 = decrypt_v3_field_b64(&enc_last4, vault_dek, CTX_VAULT_CARDS, &card_aad("last4", &id))
-            .map(|z| z.to_string())
-            .unwrap_or_else(|_| "••••".into());
-        let exp_month =
-            decrypt_v3_field_b64(&enc_m, vault_dek, CTX_VAULT_CARDS, &card_aad("exp_month", &id))
-                .map(|z| z.to_string())
-                .unwrap_or_else(|_| "--".into());
-        let exp_year =
-            decrypt_v3_field_b64(&enc_y, vault_dek, CTX_VAULT_CARDS, &card_aad("exp_year", &id))
-                .map(|z| z.to_string())
-                .unwrap_or_else(|_| "----".into());
+        let title = decrypt_v3_field_b64(
+            &enc_title,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("title", &id),
+        )
+        .map(|z| z.to_string())
+        .unwrap_or_else(|_| "<Encrypted Card>".into());
+        let brand = decrypt_v3_field_b64(
+            &enc_brand,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("brand", &id),
+        )
+        .map(|z| z.to_string())
+        .unwrap_or_else(|_| "Card".into());
+        let last4 = decrypt_v3_field_b64(
+            &enc_last4,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("last4", &id),
+        )
+        .map(|z| z.to_string())
+        .unwrap_or_else(|_| "••••".into());
+        let exp_month = decrypt_v3_field_b64(
+            &enc_m,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("exp_month", &id),
+        )
+        .map(|z| z.to_string())
+        .unwrap_or_else(|_| "--".into());
+        let exp_year = decrypt_v3_field_b64(
+            &enc_y,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("exp_year", &id),
+        )
+        .map(|z| z.to_string())
+        .unwrap_or_else(|_| "----".into());
         let cardholder = decrypt_v3_field_b64(
             &enc_holder,
             vault_dek,
@@ -459,12 +502,27 @@ pub fn get_decrypted_card(db: &Database, vault_dek: &[u8; 32], id: &str) -> Resu
 
     Ok(DecryptedCard {
         id: id.to_string(),
-        title: decrypt_v3_field_b64(&enc_title, vault_dek, CTX_VAULT_CARDS, &card_aad("title", id))?
-            .to_string(),
-        brand: decrypt_v3_field_b64(&enc_brand, vault_dek, CTX_VAULT_CARDS, &card_aad("brand", id))?
-            .to_string(),
-        last4: decrypt_v3_field_b64(&enc_last4, vault_dek, CTX_VAULT_CARDS, &card_aad("last4", id))?
-            .to_string(),
+        title: decrypt_v3_field_b64(
+            &enc_title,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("title", id),
+        )?
+        .to_string(),
+        brand: decrypt_v3_field_b64(
+            &enc_brand,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("brand", id),
+        )?
+        .to_string(),
+        last4: decrypt_v3_field_b64(
+            &enc_last4,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("last4", id),
+        )?
+        .to_string(),
         cardholder: decrypt_v3_field_b64(
             &enc_holder,
             vault_dek,
@@ -472,14 +530,34 @@ pub fn get_decrypted_card(db: &Database, vault_dek: &[u8; 32], id: &str) -> Resu
             &card_aad("cardholder", id),
         )?
         .to_string(),
-        number: decrypt_v3_field_b64(&enc_number, vault_dek, CTX_VAULT_CARDS, &card_aad("number", id))?,
-        exp_month: decrypt_v3_field_b64(&enc_m, vault_dek, CTX_VAULT_CARDS, &card_aad("exp_month", id))?
-            .to_string(),
-        exp_year: decrypt_v3_field_b64(&enc_y, vault_dek, CTX_VAULT_CARDS, &card_aad("exp_year", id))?
-            .to_string(),
+        number: decrypt_v3_field_b64(
+            &enc_number,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("number", id),
+        )?,
+        exp_month: decrypt_v3_field_b64(
+            &enc_m,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("exp_month", id),
+        )?
+        .to_string(),
+        exp_year: decrypt_v3_field_b64(
+            &enc_y,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("exp_year", id),
+        )?
+        .to_string(),
         cvv: decrypt_v3_field_b64(&enc_cvv, vault_dek, CTX_VAULT_CARDS, &card_aad("cvv", id))?,
         pin: decrypt_v3_field_b64(&enc_pin, vault_dek, CTX_VAULT_CARDS, &card_aad("pin", id))?,
-        notes: decrypt_v3_field_b64(&enc_notes, vault_dek, CTX_VAULT_CARDS, &card_aad("notes", id))?,
+        notes: decrypt_v3_field_b64(
+            &enc_notes,
+            vault_dek,
+            CTX_VAULT_CARDS,
+            &card_aad("notes", id),
+        )?,
         created_at,
         updated_at,
     })
@@ -597,9 +675,11 @@ mod tests {
         {
             let conn = db.lock_conn().unwrap();
             let enc_num: String = conn
-                .query_row("SELECT enc_number FROM vault_cards WHERE id = ?1", [&card_id], |r| {
-                    r.get(0)
-                })
+                .query_row(
+                    "SELECT enc_number FROM vault_cards WHERE id = ?1",
+                    [&card_id],
+                    |r| r.get(0),
+                )
                 .unwrap();
             conn.execute(
                 "UPDATE vault_cards SET enc_cvv = ?1 WHERE id = ?2",

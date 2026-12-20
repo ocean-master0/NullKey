@@ -168,8 +168,20 @@ pub async fn share_create(
             ));
         }
         let summary_parts: Vec<String> = [
-            (pwd_count > 0).then(|| format!("{} password{}", pwd_count, if pwd_count == 1 { "" } else { "s" })),
-            (note_count > 0).then(|| format!("{} note{}", note_count, if note_count == 1 { "" } else { "s" })),
+            (pwd_count > 0).then(|| {
+                format!(
+                    "{} password{}",
+                    pwd_count,
+                    if pwd_count == 1 { "" } else { "s" }
+                )
+            }),
+            (note_count > 0).then(|| {
+                format!(
+                    "{} note{}",
+                    note_count,
+                    if note_count == 1 { "" } else { "s" }
+                )
+            }),
         ]
         .into_iter()
         .flatten()
@@ -292,10 +304,7 @@ pub async fn share_list(state: State<'_, ManagedState>) -> IpcResult<ShareAdminD
 }
 
 #[tauri::command]
-pub async fn share_revoke(
-    state: State<'_, ManagedState>,
-    share_id: String,
-) -> IpcResult<bool> {
+pub async fn share_revoke(state: State<'_, ManagedState>, share_id: String) -> IpcResult<bool> {
     let mut st = state.0.write().await;
     st.touch_activity();
     let session = st.require_session()?;

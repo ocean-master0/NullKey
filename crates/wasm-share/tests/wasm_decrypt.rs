@@ -112,7 +112,10 @@ const fs = require('fs');
         .arg("1000")
         .output()
         .unwrap();
-    assert!(neg_key.status.success(), "WASM unexpectedly decrypted with wrong key");
+    assert!(
+        neg_key.status.success(),
+        "WASM unexpectedly decrypted with wrong key"
+    );
 
     // Corrupted blob -> null ptr (exit 0)
     let neg_corrupt = std::process::Command::new("node")
@@ -124,7 +127,10 @@ const fs = require('fs');
         .arg("1000")
         .output()
         .unwrap();
-    assert!(neg_corrupt.status.success(), "WASM unexpectedly accepted invalid base64");
+    assert!(
+        neg_corrupt.status.success(),
+        "WASM unexpectedly accepted invalid base64"
+    );
 
     // Zero iterations -> null ptr (exit 0)
     let neg_zero_iter = std::process::Command::new("node")
@@ -136,5 +142,8 @@ const fs = require('fs');
         .arg("0")
         .output()
         .unwrap();
-    assert!(neg_zero_iter.status.success(), "WASM unexpectedly accepted 0 iterations");
+    assert!(
+        neg_zero_iter.status.success(),
+        "WASM unexpectedly accepted 0 iterations"
+    );
 }

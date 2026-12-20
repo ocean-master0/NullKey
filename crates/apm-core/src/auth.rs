@@ -299,7 +299,9 @@ impl VaultSession {
                             && verify_argon2_phc(master_password, d_str);
                         if d_valid {
                             // Re-open read-write only when the duress password actually matched (`BUG-083`).
-                            Database::open(&decoy_path).ok().map(|rw_db| (rw_db, d_keys))
+                            Database::open(&decoy_path)
+                                .ok()
+                                .map(|rw_db| (rw_db, d_keys))
                         } else {
                             None
                         }

@@ -71,10 +71,12 @@ pub async fn updater_install(app: AppHandle, state: State<'_, ManagedState>) -> 
         .updater()
         .map_err(|e| IpcError::new("UPDATER_INIT", format!("Updater unavailable: {e}")))?;
 
-    let Some(update) = updater
-        .check()
-        .await
-        .map_err(|e| IpcError::new("UPDATER_CHECK", format!("Failed to verify latest release: {e}")))?
+    let Some(update) = updater.check().await.map_err(|e| {
+        IpcError::new(
+            "UPDATER_CHECK",
+            format!("Failed to verify latest release: {e}"),
+        )
+    })?
     else {
         return Err(IpcError::new(
             "UPDATER_NONE",
@@ -100,7 +102,8 @@ pub async fn updater_install(app: AppHandle, state: State<'_, ManagedState>) -> 
     let bytes = update
         .download(
             move |chunk_len, content_len| {
-                let total_dl = dl_counter.fetch_add(chunk_len as u64, Ordering::Relaxed) + chunk_len as u64;
+                let total_dl =
+                    dl_counter.fetch_add(chunk_len as u64, Ordering::Relaxed) + chunk_len as u64;
                 let pct = content_len
                     .filter(|&t| t > 0)
                     .map(|t| ((total_dl.saturating_mul(100)) / t).min(100) as u32);
@@ -142,9 +145,12 @@ pub async fn updater_install(app: AppHandle, state: State<'_, ManagedState>) -> 
         },
     );
 
-    update
-        .install(bytes)
-        .map_err(|e| IpcError::new("UPDATER_INSTALL", format!("Update verification/install failed: {e}")))?;
+    update.install(bytes).map_err(|e| {
+        IpcError::new(
+            "UPDATER_INSTALL",
+            format!("Update verification/install failed: {e}"),
+        )
+    })?;
 
     app.restart();
 }

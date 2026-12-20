@@ -3,9 +3,8 @@ use std::path::PathBuf;
 use apm_core::audit_log::append_sealed_audit_event;
 use apm_services::behavioral_guard::SensitiveAction;
 use apm_services::file_locker::{
-    VaultFileImportResult, VaultFileSummary, decrypt_vault_file_bytes_in_memory,
-    delete_vault_file, export_vault_file_decrypted, import_vault_file, list_vault_files,
-    preview_vault_file_text,
+    VaultFileImportResult, VaultFileSummary, decrypt_vault_file_bytes_in_memory, delete_vault_file,
+    export_vault_file_decrypted, import_vault_file, list_vault_files, preview_vault_file_text,
 };
 use apm_services::ssh_agent::{SshAgentStatus, SshPipeMode, inspect_ssh_private_key};
 use tauri::{AppHandle, State};
@@ -179,12 +178,8 @@ pub async fn files_set_ssh_policy(
         }
 
         if ssh_enabled {
-            let (_name, plaintext) = decrypt_vault_file_bytes_in_memory(
-                &session.db,
-                &paths,
-                session.dek(),
-                &file_id,
-            )?;
+            let (_name, plaintext) =
+                decrypt_vault_file_bytes_in_memory(&session.db, &paths, session.dek(), &file_id)?;
             let inspected = inspect_ssh_private_key(&plaintext)?;
             let found = session.db.update_vault_file_ssh_policy(
                 &file_id,
@@ -197,13 +192,9 @@ pub async fn files_set_ssh_policy(
                 return Err(IpcError::new("NOT_FOUND", "Vault file entry not found."));
             }
         } else {
-            let found = session.db.update_vault_file_ssh_policy(
-                &file_id,
-                false,
-                false,
-                None,
-                None,
-            )?;
+            let found = session
+                .db
+                .update_vault_file_ssh_policy(&file_id, false, false, None, None)?;
             if !found {
                 return Err(IpcError::new("NOT_FOUND", "Vault file entry not found."));
             }

@@ -335,9 +335,11 @@ pub fn analyze_domain_or_url(raw_input: &str, saved_websites: &[String]) -> Doma
         Ok(parsed_url) => {
             !parsed_url.username().is_empty()
                 || parsed_url.password().is_some()
-                || candidate_url
-                    .split_once("://")
-                    .is_some_and(|(_, rest)| rest.split('/').next().is_some_and(|auth| auth.contains('@')))
+                || candidate_url.split_once("://").is_some_and(|(_, rest)| {
+                    rest.split('/')
+                        .next()
+                        .is_some_and(|auth| auth.contains('@'))
+                })
         }
         Err(_) => trimmed
             .split_once("://")
@@ -483,7 +485,8 @@ pub fn analyze_domain_or_url(raw_input: &str, saved_websites: &[String]) -> Doma
         // `ref_core.` so `fedex.com.br` never matches `x.com.`, and skip regional ccTLD of the same brand (`BUG-050`).
         let ref_brand_label = ref_core.split('.').next().unwrap_or("");
         let incoming_brand_label = core_incoming.split('.').next().unwrap_or("");
-        let is_same_brand_regional = !ref_brand_label.is_empty() && incoming_brand_label == ref_brand_label;
+        let is_same_brand_regional =
+            !ref_brand_label.is_empty() && incoming_brand_label == ref_brand_label;
         let embeds_as_subdomain = !is_same_brand_regional
             && (ascii_from_confusable.starts_with(&format!("{ref_core}."))
                 || ascii_from_confusable.contains(&format!(".{ref_core}.")));
@@ -641,10 +644,7 @@ mod tests {
         // Lookalike on shared hosting IS flagged against saved `legit-app.github.io`.
         let spoof_gh = analyze_domain_or_url("https://leg1t-app.github.io", &saved);
         assert!(spoof_gh.overall_severity >= RiskSeverity::Warning);
-        assert_eq!(
-            spoof_gh.similar_to.as_deref(),
-            Some("legit-app.github.io")
-        );
+        assert_eq!(spoof_gh.similar_to.as_deref(), Some("legit-app.github.io"));
 
         // Critical mixed-script match must still report Critical even with insecure http:// (Warning)
         // and even when saved hosts contain multiple entries.

@@ -420,7 +420,11 @@ pub fn export_passwords_pdf_bytes(
         );
         if !row.notes.is_empty() {
             for (nidx, note_line) in row.notes.lines().enumerate() {
-                let prefix = if nidx == 0 { "   Notes:    " } else { "             " };
+                let prefix = if nidx == 0 {
+                    "   Notes:    "
+                } else {
+                    "             "
+                };
                 lines.extend(
                     wrap_text(&format!("{prefix}{note_line}"), 88)
                         .into_iter()
@@ -607,7 +611,11 @@ fn push_passwords_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportPassw
         );
         if !row.notes.is_empty() {
             for (nidx, note_line) in row.notes.lines().enumerate() {
-                let prefix = if nidx == 0 { "   Notes:    " } else { "             " };
+                let prefix = if nidx == 0 {
+                    "   Notes:    "
+                } else {
+                    "             "
+                };
                 lines.extend(
                     wrap_text(&format!("{prefix}{note_line}"), 88)
                         .into_iter()
@@ -693,7 +701,10 @@ fn push_cards_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportCardRow])
         lines.push((format!("{}. {} [{}]", idx + 1, row.title, row.brand), true));
         lines.push((format!("   Cardholder: {}", row.cardholder), false));
         lines.push((format!("   Number:     {}", row.number), false));
-        lines.push((format!("   Expiry:     {}/{}", row.exp_month, row.exp_year), false));
+        lines.push((
+            format!("   Expiry:     {}/{}", row.exp_month, row.exp_year),
+            false,
+        ));
         if !row.cvv.is_empty() {
             lines.push((format!("   CVV:        {}", row.cvv), false));
         }
@@ -738,7 +749,10 @@ fn push_identities_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportIden
     lines.push((String::new(), false));
 
     for (idx, row) in rows.iter().enumerate() {
-        lines.push((format!("{}. {} ({})", idx + 1, row.title, row.subtitle), true));
+        lines.push((
+            format!("{}. {} ({})", idx + 1, row.title, row.subtitle),
+            true,
+        ));
         if let Ok(pretty) = serde_json::to_string(&row.payload) {
             for wrapped in wrap_text(&format!("   {pretty}"), 88) {
                 lines.push((wrapped, false));
@@ -1240,7 +1254,13 @@ fn encode_pdf_winansi_bytes(input: &str) -> Result<Vec<u8>> {
 fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
     let normalized: String = text
         .chars()
-        .map(|ch| if ch == '\t' || ch == '\r' || ch == '\n' { ' ' } else { ch })
+        .map(|ch| {
+            if ch == '\t' || ch == '\r' || ch == '\n' {
+                ' '
+            } else {
+                ch
+            }
+        })
         .collect();
     if normalized.is_empty() {
         return vec![String::new()];
@@ -1331,10 +1351,7 @@ fn build_encrypted_a4_pdf(
                     "Td",
                     vec![Object::Real(PDF_MARGIN_PT), Object::Real(y)],
                 ));
-                ops.push(Operation::new(
-                    "Tj",
-                    vec![Object::string_literal(encoded)],
-                ));
+                ops.push(Operation::new("Tj", vec![Object::string_literal(encoded)]));
                 ops.push(Operation::new("ET", vec![]));
             }
             y -= 13.0;

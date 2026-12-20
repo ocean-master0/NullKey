@@ -300,14 +300,7 @@ async fn gateway_negotiates_x25519mlkem768_tls_and_enforces_v3_and_legacy_v2_gat
     let v3_nonce_b64 = STANDARD.encode(blob_nonce);
     let v3_ct_b64 = STANDARD.encode(ct_only);
     let v3_ts = ReplayCache::unix_now() as i64;
-    let mac_msg = v3_hmac_signing_input(
-        "3.0",
-        dev_id,
-        req_id,
-        v3_ts,
-        &v3_nonce_b64,
-        &v3_ct_b64,
-    );
+    let mac_msg = v3_hmac_signing_input("3.0", dev_id, req_id, v3_ts, &v3_nonce_b64, &v3_ct_b64);
     let v3_mac = hmac_sha3_256(secret.as_bytes(), &mac_msg).unwrap();
 
     let v3_packet = json!({
@@ -417,7 +410,12 @@ fn wave6_gateway_hardening_anonymizer_rate_limit_nvidia_and_pem_regression() {
     let clamp_msgs = client
         .build_messages("suggest_password", &json!({ "length": 1_000_000_000u64 }))
         .unwrap();
-    assert!(clamp_msgs[1]["content"].as_str().unwrap().contains("128-character"));
+    assert!(
+        clamp_msgs[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("128-character")
+    );
 
     let fb = fallback_ai_response(
         "suggest_password",
@@ -461,5 +459,8 @@ fn wave6_gateway_hardening_anonymizer_rate_limit_nvidia_and_pem_regression() {
         STANDARD.encode(b"sec1-ec-key-der"),
     );
     let parsed_key = pem_to_key_der(&ec_key_pem).unwrap();
-    assert!(matches!(parsed_key, rustls_pki_types::PrivateKeyDer::Sec1(_)));
+    assert!(matches!(
+        parsed_key,
+        rustls_pki_types::PrivateKeyDer::Sec1(_)
+    ));
 }

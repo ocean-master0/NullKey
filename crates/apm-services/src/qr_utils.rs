@@ -68,13 +68,8 @@ mod tests {
 
     #[test]
     fn wifi_qr_escapes_special_chars_and_renders_valid_png() {
-        let uri = build_wifi_qr_payload(
-            r#"My;Home\WiFi"#,
-            "WPA3",
-            r#"pass:word"1,2"#,
-            true,
-        )
-        .unwrap();
+        let uri =
+            build_wifi_qr_payload(r#"My;Home\WiFi"#, "WPA3", r#"pass:word"1,2"#, true).unwrap();
         assert_eq!(
             uri.as_str(),
             r#"WIFI:T:WPA;S:My\;Home\\WiFi;P:pass\:word\"1\,2;H:true;;"#
