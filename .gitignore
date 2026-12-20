@@ -14,11 +14,9 @@ data_dev/
 exports/
 logs/
 *.db
+*.db-wal
+*.db-shm
 !tests/golden/v1_sample.db
-*.db
-!tests/golden/v1_sample.db-wal
-*.db
-!tests/golden/v1_sample.db-shm
 *.bak
 *.pqbak
 *.pqvault
