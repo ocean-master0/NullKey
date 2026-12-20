@@ -1,6 +1,10 @@
 [advisories]
 version = 2
-ignore = []
+ignore = [
+    # Unmaintained upstream/transitive notices with no vulnerability or safe drop-in upgrade yet:
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice (also required transitively by lopdf 0.48); zero CVEs" },
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained notice (proc-macro pulled transitively by candle-core/gemm/tokenizers); zero CVEs" },
+]
 
 [licenses]
 version = 2
