@@ -31,7 +31,6 @@ cbc = "0.2.1"
 
 # Memory Safety, Randomness, Encoding & Errors
 zeroize = { version = "1.9.2", features = ["derive"] }
-secrecy = "0.10.3"
 subtle = "2.6.1"
 getrandom = { version = "0.4.4", features = ["sys_rng"] }
 base64 = "0.23.1"
