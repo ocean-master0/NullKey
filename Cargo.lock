@@ -186,7 +186,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "apm-cli"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "apm-core",
  "apm-crypto",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "apm-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "apm-crypto",
  "base64 0.23.1",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "apm-crypto"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "apm-gateway"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "aes-gcm",
  "apm-crypto",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "apm-services"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "apm-core",
  "apm-crypto",
@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "apm-ui"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "apm-core",
  "apm-crypto",
@@ -6923,7 +6923,7 @@ dependencies = [
 
 [[package]]
 name = "wasm-share"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
