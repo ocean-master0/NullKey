@@ -828,3 +828,143 @@ export interface UpdateProgressEvent {
   total: number | null;
   percent: number | null;
 }
+
+// ---------- Quantum Safe (Spec 34) ----------
+export type SafeProtectionMode = "dual_lock" | "portable_password" | "vault_bound";
+export type SourceDeleteMode = "keep" | "standard_delete" | "multi_pass_shred";
+export type ExportCollisionPolicy = "rename" | "skip" | "overwrite";
+export type SafeEntryKind = "file" | "folder";
+
+export interface SafeAnchor {
+  safe_id: string;
+  manifest_seq: number;
+  manifest_sha256: string;
+  blob_count: number;
+  total_plain_bytes: number;
+  last_verified_unix: number;
+}
+
+export interface SafeRegistryEntry {
+  safe_id: string;
+  label: string;
+  path: string;
+  mode: SafeProtectionMode;
+  created_at_unix: number;
+  last_opened_unix: number | null;
+  mirror_path: string | null;
+  monitor_enabled: boolean;
+  handle_lock_enabled: boolean;
+  ntfs_acl_shield: boolean;
+  protected_view_default: boolean;
+  anchor: SafeAnchor | null;
+}
+
+export interface SafeRegistryItemView extends SafeRegistryEntry {
+  unlocked: boolean;
+  entry_count: number;
+  total_plain_bytes: number;
+  disk_accessible: boolean;
+  tamper_count: number;
+}
+
+export interface SafeEntry {
+  id: string;
+  parent_id: string | null;
+  kind: SafeEntryKind;
+  name: string;
+  content_type: string;
+  category: string;
+  plain_size: number;
+  stored_size: number;
+  chunk_count: number;
+  chunk_size: number;
+  sha256_hex: string;
+  blob_name: string | null;
+  created_at_unix: number;
+  modified_at_unix: number;
+  no_copy: boolean;
+  notes: string;
+}
+
+export interface SafeUnlockResponse {
+  safe_id: string;
+  label: string;
+  mode: SafeProtectionMode;
+  entries: SafeEntry[];
+  anchor: SafeAnchor;
+  warning: string | null;
+}
+
+export interface SafeTransferProgress {
+  op_id: string;
+  phase: string;
+  current_name: string;
+  files_done: number;
+  files_total: number;
+  bytes_done: number;
+  bytes_total: number;
+}
+
+export interface SafeEncryptResult {
+  added_files: number;
+  added_folders: number;
+  skipped_symlinks: number;
+  deleted_sources: number;
+  delete_errors: string[];
+  mirror_synced: number;
+  anchor: SafeAnchor;
+}
+
+export interface SafeExportResult {
+  exported_files: number;
+  skipped_existing: number;
+  warnings: string[];
+  dest_dir: string;
+}
+
+export interface SafePreviewTokenView {
+  token: string;
+  url: string;
+  content_type: string;
+  plain_size: number;
+  no_copy: boolean;
+}
+
+export interface SafeTextPreview {
+  entry_id: string;
+  name: string;
+  content: string;
+  truncated: boolean;
+  no_copy: boolean;
+}
+
+export interface SafeBinaryPeek {
+  entry_id: string;
+  name: string;
+  plain_size: number;
+  sha256_hex: string;
+  content_type: string;
+  hex_preview: string;
+  no_copy: boolean;
+}
+
+export interface SafeTamperEvent {
+  safe_id: string;
+  timestamp_unix: number;
+  kind: string;
+  target: string;
+  detail: string;
+}
+
+export interface SafeIntegrityReport {
+  safe_id: string;
+  ok: boolean;
+  manifest_seq: number;
+  anchor_rollback_detected: boolean;
+  manifest_hash_mismatch: boolean;
+  missing_blobs: string[];
+  unexpected_files: string[];
+  corrupted_blobs: string[];
+  checked_entries: number;
+  checked_at_unix: number;
+}

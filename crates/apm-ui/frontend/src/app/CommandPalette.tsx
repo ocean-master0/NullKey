@@ -8,6 +8,7 @@ export type WorkspaceId =
   | "identities"
   | "notes"
   | "files"
+  | "quantum-safe"
   | "backup-codes"
   | "health"
   | "generator"
@@ -40,6 +41,7 @@ const WORKSPACE_LABELS: { id: WorkspaceId; label: string }[] = [
   { id: "identities", label: "Identities & Wi-Fi" },
   { id: "notes", label: "Secure Notes" },
   { id: "files", label: "Vault Files Locker" },
+  { id: "quantum-safe", label: "Quantum Safe (External Vault)" },
   { id: "backup-codes", label: "2FA Backup Codes" },
   { id: "health", label: "Health Dashboard" },
   { id: "generator", label: "Password Generator" },

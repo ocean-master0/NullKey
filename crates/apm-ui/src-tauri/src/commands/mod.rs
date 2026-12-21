@@ -17,6 +17,7 @@ pub mod notes;
 pub mod passwords;
 pub mod phishing;
 pub mod profiles;
+pub mod quantum_safe;
 pub mod recovery;
 pub mod settings;
 pub mod share;

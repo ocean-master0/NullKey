@@ -10,6 +10,7 @@ pub mod gateway_wire;
 pub mod kdf;
 pub mod legacy;
 pub mod memlock;
+pub mod nkfile2;
 pub mod pqc;
 pub mod shamir;
 

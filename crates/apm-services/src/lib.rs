@@ -12,6 +12,8 @@ pub mod importer;
 pub mod local_llm;
 pub mod phishing_guard;
 pub mod qr_utils;
+pub mod quantum_safe;
+pub mod safe_shield;
 pub mod sanitize;
 pub mod shamir_recovery;
 pub mod sharing;

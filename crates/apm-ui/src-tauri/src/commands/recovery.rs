@@ -131,6 +131,7 @@ pub async fn recovery_unlock_with_shares(
     st.mark_active_unlocked();
     st.init_behavioral_from_session(None);
     st.sync_ssh_agent_from_session(Some(&app)).await;
+    crate::commands::quantum_safe::restore_safe_monitors_for_session(&st);
     st.touch_activity();
     drop(st);
     crate::tray::refresh_tray_visuals(&state.0, &app).await;

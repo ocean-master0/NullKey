@@ -8,8 +8,21 @@ pub mod windows_hw;
 use apm_core::hardware_unlock::{HardwareKeyProvider, HardwareSlotKind, HardwareSlotRecord};
 use apm_core::{Result as CoreResult, VaultError};
 use serde::Serialize;
+use std::path::Path;
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;
+
+pub fn available_disk_bytes(path: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        windows::available_disk_bytes(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SleepOrSessionEvent {
@@ -114,18 +127,6 @@ pub fn set_capture_protection(window: &tauri::WebviewWindow, enabled: bool) -> (
     {
         let _ = (window, enabled);
         (false, false)
-    }
-}
-
-pub fn available_disk_bytes(dir: &std::path::Path) -> Option<u64> {
-    #[cfg(windows)]
-    {
-        windows::available_disk_bytes(dir)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = dir;
-        None
     }
 }
 

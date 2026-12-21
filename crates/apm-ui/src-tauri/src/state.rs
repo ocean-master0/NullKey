@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -17,6 +17,8 @@ use apm_services::breach_check::BreachChecker;
 use apm_services::gateway_client::{GatewayClientConfig, PqcGatewayClient};
 use apm_services::gdrive::{AutoSyncConfig, GoogleDriveClient};
 use apm_services::local_llm::LocalLlmService;
+use apm_services::quantum_safe::{PreviewTokenManager, UnlockedSafe};
+use apm_services::safe_shield::{SafeShieldManager, SafeTamperEvent};
 use apm_services::sharing::SharingService;
 use apm_services::ssh_agent::{
     SshAgentHandle, SshAgentStatus, SshPipeMode, SshSignConfirmer, SshSignRequestContext,
@@ -177,6 +179,14 @@ pub struct AppState {
     pub tray_quit_requested: Arc<AtomicBool>,
     pub hotkey_controller: Option<HotkeyController>,
     pub hotkey_status: (bool, Option<String>),
+    pub unlocked_safes: HashMap<String, Arc<UnlockedSafe>>,
+    pub safe_preview_tokens: PreviewTokenManager,
+    pub safe_shield: SafeShieldManager,
+    pub safe_tamper_events: Vec<SafeTamperEvent>,
+    /// `op_id -> (safe_id, cancel_flag)`
+    pub safe_cancel_flags: HashMap<String, (String, Arc<AtomicBool>)>,
+    /// Safes currently executing a manifest-mutating write (prevents concurrent manifest races without blocking reads).
+    pub safe_write_busy: HashSet<String>,
 }
 
 pub type SharedState = Arc<RwLock<AppState>>;
@@ -329,6 +339,12 @@ impl AppState {
             tray_quit_requested: Arc::new(AtomicBool::new(false)),
             hotkey_controller: None,
             hotkey_status: (false, None),
+            unlocked_safes: HashMap::new(),
+            safe_preview_tokens: PreviewTokenManager::default(),
+            safe_shield: SafeShieldManager::default(),
+            safe_tamper_events: Vec::new(),
+            safe_cancel_flags: HashMap::new(),
+            safe_write_busy: HashSet::new(),
         }
     }
 
@@ -690,6 +706,14 @@ impl AppState {
         self.deny_pending_ssh_confirms();
         self.ssh_agent_last_error = None;
         self.launcher_target = None;
+        self.safe_preview_tokens.revoke_all();
+        self.unlocked_safes.clear();
+        self.safe_shield.release_all();
+        for (_, flag) in self.safe_cancel_flags.values() {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }
+        self.safe_cancel_flags.clear();
+        self.safe_write_busy.clear();
         self.session = None;
         self.pending_totp = None;
         self.twofa.clear_secret();

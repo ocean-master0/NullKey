@@ -21,6 +21,7 @@ import { CardsWorkspace } from "./features/cards/CardsWorkspace";
 import { IdentitiesWorkspace } from "./features/identities/IdentitiesWorkspace";
 import { NotesWorkspace } from "./features/notes/NotesWorkspace";
 import { FilesWorkspace } from "./features/files/FilesWorkspace";
+import { QuantumSafeWorkspace } from "./features/quantum-safe/QuantumSafeWorkspace";
 import { GeneratorWorkspace } from "./features/generator/GeneratorWorkspace";
 import { HealthWorkspace } from "./features/health/HealthWorkspace";
 import { BackupCodesWorkspace } from "./features/backup-codes/BackupCodesWorkspace";
@@ -395,6 +396,7 @@ export const App: React.FC = () => {
           <NotesWorkspace selectedId={selectedNoteId} onSelectId={setSelectedNoteId} />
         )}
         {workspace === "files" && <FilesWorkspace />}
+        {workspace === "quantum-safe" && <QuantumSafeWorkspace />}
         {workspace === "generator" && (
           <GeneratorWorkspace
             onUseInNewLogin={(pwd) => {

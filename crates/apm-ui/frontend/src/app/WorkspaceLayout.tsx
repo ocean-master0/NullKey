@@ -15,6 +15,7 @@ import {
   NotePencil,
   Robot,
   ShareNetwork,
+  ShieldCheck,
   SidebarSimple,
   SlidersHorizontal,
 } from "@phosphor-icons/react";
@@ -45,6 +46,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { id: "identities", label: "Identities & Wi-Fi", icon: <IdentificationCard size={16} /> },
       { id: "notes", label: "Secure Notes", icon: <NotePencil size={16} /> },
       { id: "files", label: "Vault Files", icon: <FileLock size={16} /> },
+      { id: "quantum-safe", label: "Quantum Safe", icon: <ShieldCheck size={16} /> },
       { id: "backup-codes", label: "Backup Codes", icon: <Keyhole size={16} /> },
     ],
   },

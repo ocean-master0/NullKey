@@ -5,6 +5,7 @@ mod commands;
 mod error;
 mod platform;
 mod profiles;
+mod protocol_nksafe;
 mod state;
 mod tray;
 
@@ -121,10 +122,14 @@ fn main() {
     let managed = ManagedState(Arc::clone(&shared));
     let shared_setup = Arc::clone(&shared);
     let shared_win = Arc::clone(&shared);
+    let shared_proto = Arc::clone(&shared);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .register_uri_scheme_protocol("nksafe", move |_ctx, request| {
+            protocol_nksafe::handle_nksafe_request(&shared_proto, &request)
+        })
         .manage(managed)
         .on_window_event(move |window, event| {
             let label = window.label().to_string();
@@ -165,6 +170,10 @@ fn main() {
             let handle = app.handle().clone();
             tray::init_system_tray(app, Arc::clone(&shared_setup))?;
             spawn_idle_monitor(Arc::clone(&shared_setup), handle.clone());
+            commands::quantum_safe::spawn_safe_tamper_monitor(
+                Arc::clone(&shared_setup),
+                handle.clone(),
+            );
 
             let initial_shortcut = tauri::async_runtime::block_on(async {
                 shared_setup.read().await.launcher_shortcut.clone()
@@ -400,6 +409,34 @@ fn main() {
             commands::updater::updater_current_version,
             commands::updater::updater_check,
             commands::updater::updater_install,
+            // Quantum Safe — External Post-Quantum File & Folder Vault (Spec 34)
+            commands::quantum_safe::qsafe_list_registry,
+            commands::quantum_safe::qsafe_free_space,
+            commands::quantum_safe::qsafe_create,
+            commands::quantum_safe::qsafe_open_existing,
+            commands::quantum_safe::qsafe_remove_from_registry,
+            commands::quantum_safe::qsafe_unlock,
+            commands::quantum_safe::qsafe_lock,
+            commands::quantum_safe::qsafe_lock_all,
+            commands::quantum_safe::qsafe_list_entries,
+            commands::quantum_safe::qsafe_cancel_transfer,
+            commands::quantum_safe::qsafe_encrypt_paths,
+            commands::quantum_safe::qsafe_export_entries,
+            commands::quantum_safe::qsafe_preview_issue_token,
+            commands::quantum_safe::qsafe_preview_revoke_token,
+            commands::quantum_safe::qsafe_preview_text,
+            commands::quantum_safe::qsafe_preview_hex,
+            commands::quantum_safe::qsafe_create_folder,
+            commands::quantum_safe::qsafe_rename_entry,
+            commands::quantum_safe::qsafe_set_no_copy,
+            commands::quantum_safe::qsafe_delete_entries,
+            commands::quantum_safe::qsafe_verify_integrity,
+            commands::quantum_safe::qsafe_update_shield,
+            commands::quantum_safe::qsafe_sync_mirror,
+            commands::quantum_safe::qsafe_restore_mirror,
+            commands::quantum_safe::qsafe_prepare_eject,
+            commands::quantum_safe::qsafe_list_tamper_events,
+            commands::quantum_safe::qsafe_clear_tamper_events,
         ])
         .run(tauri::generate_context!())
         .expect("error running NullKey");
