@@ -75,6 +75,35 @@ select,
   user-select: text;
 }
 
+/* High-contrast text selection across dark and light themes */
+html.dark ::selection,
+:root ::selection {
+  background-color: rgba(16, 185, 129, 0.42) !important;
+  color: #f8fafc !important;
+}
+
+html.light ::selection,
+html.light input::selection,
+html.light textarea::selection,
+html.light pre::selection {
+  background-color: #047857 !important;
+  color: #ffffff !important;
+}
+
+html.dark ::-moz-selection,
+:root ::-moz-selection {
+  background-color: rgba(16, 185, 129, 0.42) !important;
+  color: #f8fafc !important;
+}
+
+html.light ::-moz-selection,
+html.light input::-moz-selection,
+html.light textarea::-moz-selection,
+html.light pre::-moz-selection {
+  background-color: #047857 !important;
+  color: #ffffff !important;
+}
+
 /* Hide Edge / Windows WebView2 native password reveal & clear icons so our custom Eye toggle
    never shows duplicate eye icons on Master Password or secret fields. */
 input[type="password"]::-ms-reveal,

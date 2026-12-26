@@ -322,6 +322,8 @@ export interface LocalModelSpecView {
   installed: boolean;
 }
 
+export type ComputePreference = "auto" | "cpu";
+
 export interface LocalModelStatus {
   model_dir: string;
   selected_model_id: string;
@@ -333,6 +335,22 @@ export interface LocalModelStatus {
   gguf_path: string | null;
   installed_bytes: number;
   last_error: string | null;
+  compute_preference: ComputePreference;
+  active_device: string;
+  gpu_detected: boolean;
+  gpu_name: string | null;
+  gpu_vram_mb: number | null;
+  cuda_compiled: boolean;
+  compute_note: string | null;
+}
+
+export type NoteRewriteStyle = "improve" | "structured" | "concise" | "fix_grammar";
+
+export interface NoteRewriteResult {
+  polished_content: string;
+  style: NoteRewriteStyle;
+  source: string;
+  privacy_note: string;
 }
 
 export interface DownloadProgress {

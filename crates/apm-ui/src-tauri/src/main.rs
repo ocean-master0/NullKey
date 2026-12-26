@@ -346,6 +346,8 @@ fn main() {
             commands::ai::ai_local_cancel_download,
             commands::ai::ai_local_unload_model,
             commands::ai::ai_local_delete_model,
+            commands::ai::ai_local_set_compute_pref,
+            commands::ai::ai_rewrite_note,
             // Security Audit Log & Intruder Alert (Doc 19)
             commands::audit::audit_status,
             commands::audit::audit_list,

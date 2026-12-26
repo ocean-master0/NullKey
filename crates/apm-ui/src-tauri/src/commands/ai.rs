@@ -3,26 +3,43 @@ use std::sync::Arc;
 
 use apm_core::passwords::{get_decrypted_password, list_password_summaries};
 use apm_services::ai_assistant::{
-    AiStatus, PasswordAnalysisReport, PasswordAuditEntryMetadata, PasswordSuggestionItem,
-    SecurityAuditReport,
+    AiStatus, NoteRewriteResult, NoteRewriteStyle, PasswordAnalysisReport,
+    PasswordAuditEntryMetadata, PasswordSuggestionItem, SecurityAuditReport,
 };
 use apm_services::local_llm::{
-    LocalLlmService, LocalModelSpecView, LocalModelStatus, validate_writable_dir,
+    ComputePreference, LocalLlmService, LocalModelSpecView, LocalModelStatus, validate_writable_dir,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::IpcResult;
 use crate::platform;
-use crate::state::{ManagedState, SETTING_AI_MODEL_DIR, SETTING_AI_MODEL_ID};
+use crate::state::{
+    ManagedState, SETTING_AI_COMPUTE_PREF, SETTING_AI_MODEL_DIR, SETTING_AI_MODEL_ID,
+};
 
 #[tauri::command]
 pub async fn ai_status(state: State<'_, ManagedState>) -> IpcResult<AiStatus> {
-    let ai = {
+    let (ai, saved_pref) = {
         let st = state.0.read().await;
-        Arc::clone(&st.ai)
+        let saved_pref = st.session.as_ref().and_then(|s| {
+            s.db.get_setting::<String>(SETTING_AI_COMPUTE_PREF)
+                .ok()
+                .flatten()
+                .map(|v| {
+                    if v == "cpu" {
+                        ComputePreference::Cpu
+                    } else {
+                        ComputePreference::Auto
+                    }
+                })
+        });
+        (Arc::clone(&st.ai), saved_pref)
     };
     let guard = ai.lock().await;
+    if let Some(pref) = saved_pref {
+        guard.local_llm().configure_compute_preference(pref).await;
+    }
     Ok(guard.status().await)
 }
 
@@ -363,4 +380,62 @@ pub async fn ai_local_delete_model(
         Arc::clone(&st.local_llm)
     };
     Ok(llm.delete_model(&model_id).await?)
+}
+
+#[tauri::command]
+pub async fn ai_rewrite_note(
+    state: State<'_, ManagedState>,
+    title: String,
+    content: String,
+    style: NoteRewriteStyle,
+) -> IpcResult<NoteRewriteResult> {
+    let ai = {
+        let mut st = state.0.write().await;
+        st.touch_activity();
+        let _ = st.require_session()?;
+        Arc::clone(&st.ai)
+    };
+    let guard = ai.lock().await;
+    Ok(guard.rewrite_note(&title, &content, style).await?)
+}
+
+#[tauri::command]
+pub async fn ai_local_set_compute_pref(
+    state: State<'_, ManagedState>,
+    preference: ComputePreference,
+) -> IpcResult<LocalModelStatus> {
+    let (llm, start_profile, start_epoch) = {
+        let mut st = state.0.write().await;
+        st.touch_activity();
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "Local AI compute settings cannot be modified in Duress Mode.",
+            ));
+        }
+        (
+            Arc::clone(&st.local_llm),
+            st.active_profile_id.clone(),
+            st.lock_epoch,
+        )
+    };
+
+    let status = llm.set_compute_preference(preference).await?;
+    let pref_str = match preference {
+        ComputePreference::Auto => "auto",
+        ComputePreference::Cpu => "cpu",
+    };
+
+    {
+        let st = state.0.read().await;
+        if st.active_profile_id == start_profile
+            && st.lock_epoch == start_epoch
+            && let Ok(session) = st.require_session()
+            && !session.is_duress
+        {
+            let _ = session.db.save_setting(SETTING_AI_COMPUTE_PREF, &pref_str);
+        }
+    }
+    Ok(status)
 }

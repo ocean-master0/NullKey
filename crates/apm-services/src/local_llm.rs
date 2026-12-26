@@ -8,6 +8,7 @@
 use std::fs;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -29,8 +30,217 @@ use crate::sanitize::redact_sensitive;
 
 pub const DEFAULT_MODEL_ID: &str = "gemma-3-1b-it-q4";
 pub const LIGHT_MODEL_ID: &str = "gemma-3-270m-it-q4";
-const MAX_GENERATE_TOKENS: usize = 220;
-const PROMPT_MAX_CHARS: usize = 4_000;
+const MAX_GENERATE_TOKENS: usize = 360;
+const PROMPT_MAX_CHARS: usize = 6_000;
+
+/// User preference for where the local Gemma 3 model executes.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputePreference {
+    /// Automatically choose GPU (CUDA) when supported & available, otherwise CPU.
+    #[default]
+    Auto,
+    /// Force CPU execution even on GPU-equipped machines.
+    Cpu,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DetectedGpuInfo {
+    pub detected: bool,
+    pub is_discrete_nvidia: bool,
+    pub name: Option<String>,
+    pub vram_mb: Option<u64>,
+}
+
+/// Detects the primary system GPU once per process (no console window popup on Windows).
+pub fn detect_system_gpu() -> &'static DetectedGpuInfo {
+    static CACHE: OnceLock<DetectedGpuInfo> = OnceLock::new();
+    CACHE.get_or_init(detect_system_gpu_uncached)
+}
+
+fn detect_system_gpu_uncached() -> DetectedGpuInfo {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        // Fast path: `nvidia-smi` gives exact discrete NVIDIA name & VRAM in milliseconds.
+        if let Ok(out) = std::process::Command::new("nvidia-smi")
+            .args([
+                "--query-gpu=name,memory.total",
+                "--format=csv,noheader,nounits",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(first) = text.lines().next() {
+                let mut parts = first.split(',').map(str::trim);
+                let name = parts
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string);
+                let vram = parts.next().and_then(|s| s.parse::<u64>().ok());
+                if name.is_some() {
+                    return DetectedGpuInfo {
+                        detected: true,
+                        is_discrete_nvidia: true,
+                        name,
+                        vram_mb: vram,
+                    };
+                }
+            }
+        }
+
+        // Fallback: Windows CIM video controller query (works for AMD, Intel, and NVIDIA without nvidia-smi).
+        if let Ok(out) = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)\" }",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let mut best: Option<DetectedGpuInfo> = None;
+            for line in text.lines() {
+                let Some((name_raw, ram_raw)) = line.split_once('|') else {
+                    continue;
+                };
+                let name = name_raw.trim();
+                if name.is_empty() {
+                    continue;
+                }
+                let lower = name.to_ascii_lowercase();
+                if lower.contains("microsoft basic") || lower.contains("virtual") {
+                    continue;
+                }
+                let is_nv = lower.contains("nvidia")
+                    || lower.contains("geforce")
+                    || lower.contains("rtx")
+                    || lower.contains("gtx");
+                let vram_mb = ram_raw
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|&b| b > 0)
+                    .map(|b| b / (1024 * 1024));
+                let candidate = DetectedGpuInfo {
+                    detected: true,
+                    is_discrete_nvidia: is_nv,
+                    name: Some(name.to_string()),
+                    vram_mb,
+                };
+                if is_nv {
+                    return candidate;
+                }
+                if best.is_none() {
+                    best = Some(candidate);
+                }
+            }
+            if let Some(found) = best {
+                return found;
+            }
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Ok(out) = std::process::Command::new("nvidia-smi")
+            .args([
+                "--query-gpu=name,memory.total",
+                "--format=csv,noheader,nounits",
+            ])
+            .output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(first) = text.lines().next() {
+                let mut parts = first.split(',').map(str::trim);
+                let name = parts
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string);
+                let vram = parts.next().and_then(|s| s.parse::<u64>().ok());
+                if name.is_some() {
+                    return DetectedGpuInfo {
+                        detected: true,
+                        is_discrete_nvidia: true,
+                        name,
+                        vram_mb: vram,
+                    };
+                }
+            }
+        }
+    }
+
+    DetectedGpuInfo::default()
+}
+
+pub fn is_cuda_compiled() -> bool {
+    cfg!(feature = "ai-cuda")
+}
+
+fn device_label(device: &Device) -> String {
+    match device {
+        Device::Cpu => "cpu".to_string(),
+        Device::Cuda(_) => "cuda:0".to_string(),
+        Device::Metal(_) => "metal:0".to_string(),
+    }
+}
+
+fn select_inference_device(pref: ComputePreference) -> (Device, Option<String>) {
+    if pref == ComputePreference::Cpu {
+        return (Device::Cpu, Some("CPU forced by user preference.".into()));
+    }
+
+    #[cfg(feature = "ai-cuda")]
+    {
+        match Device::cuda_if_available(0) {
+            Ok(dev) if matches!(dev, Device::Cuda(_)) => {
+                return (dev, Some("GPU acceleration active (CUDA:0).".into()));
+            }
+            Ok(_) => {
+                return (
+                    Device::Cpu,
+                    Some("No CUDA-capable GPU available; running on CPU automatically.".into()),
+                );
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "CUDA initialization failed; falling back to CPU");
+                return (
+                    Device::Cpu,
+                    Some(format!(
+                        "CUDA init failed ({err}); fell back to CPU safely."
+                    )),
+                );
+            }
+        }
+    }
+
+    #[cfg(not(feature = "ai-cuda"))]
+    {
+        let gpu = detect_system_gpu();
+        let note = if gpu.detected && gpu.is_discrete_nvidia {
+            format!(
+                "Detected GPU ({}) — this build uses Pure-Rust CPU mode. Build with `--features ai-cuda` (NVIDIA CUDA Toolkit) or run local Ollama for GPU offload.",
+                gpu.name.as_deref().unwrap_or("NVIDIA GPU")
+            )
+        } else if gpu.detected {
+            format!(
+                "Detected integrated GPU ({}); running reliably on CPU (Pure-Rust).",
+                gpu.name.as_deref().unwrap_or("GPU")
+            )
+        } else {
+            "No discrete GPU detected; running automatically on CPU.".into()
+        };
+        (Device::Cpu, Some(note))
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct LocalModelSpec {
@@ -158,6 +368,13 @@ pub struct LocalModelStatus {
     pub gguf_path: Option<String>,
     pub installed_bytes: u64,
     pub last_error: Option<String>,
+    pub compute_preference: ComputePreference,
+    pub active_device: String,
+    pub gpu_detected: bool,
+    pub gpu_name: Option<String>,
+    pub gpu_vram_mb: Option<u64>,
+    pub cuda_compiled: bool,
+    pub compute_note: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -170,18 +387,22 @@ pub struct LocalPromptTurn {
 struct LocalModelConfig {
     model_dir: PathBuf,
     selected_model_id: String,
+    compute_preference: ComputePreference,
 }
 
 struct LoadedGemmaEngine {
     model_id: String,
     model_dir: PathBuf,
+    compute_preference: ComputePreference,
     weights: ModelWeights,
     tokenizer: Tokenizer,
     device: Device,
+    active_device_label: String,
+    compute_note: Option<String>,
 }
 
 impl LoadedGemmaEngine {
-    fn load(spec: &LocalModelSpec, base_dir: &Path) -> Result<Self> {
+    fn load(spec: &LocalModelSpec, base_dir: &Path, pref: ComputePreference) -> Result<Self> {
         let gguf_path = spec.gguf_path(base_dir);
         let tok_path = spec.tokenizer_path(base_dir);
 
@@ -200,19 +421,41 @@ impl LoadedGemmaEngine {
             ))
         })?;
 
-        let device = Device::Cpu;
+        let (mut device, mut note) = select_inference_device(pref);
         let mut file = fs::File::open(&gguf_path)?;
         let content = gguf_file::Content::read(&mut file)
             .map_err(|e| ServiceError::Ai(format!("Invalid GGUF header: {e}")))?;
-        let weights = ModelWeights::from_gguf(content, &mut file, &device)
-            .map_err(|e| ServiceError::Ai(format!("Failed to load Gemma 3 GGUF weights: {e}")))?;
+        let weights = match ModelWeights::from_gguf(content, &mut file, &device) {
+            Ok(w) => w,
+            Err(err) if !matches!(device, Device::Cpu) => {
+                // Automatic GPU OOM / unsupported op fallback to CPU so inference never breaks.
+                tracing::warn!(error = %err, "GPU weight load failed; retrying on CPU");
+                device = Device::Cpu;
+                note = Some(format!("GPU load failed ({err}); switched to CPU safely."));
+                let mut retry_file = fs::File::open(&gguf_path)?;
+                let retry_content = gguf_file::Content::read(&mut retry_file)
+                    .map_err(|e| ServiceError::Ai(format!("Invalid GGUF header: {e}")))?;
+                ModelWeights::from_gguf(retry_content, &mut retry_file, &device).map_err(|e| {
+                    ServiceError::Ai(format!("Failed to load Gemma 3 GGUF weights: {e}"))
+                })?
+            }
+            Err(e) => {
+                return Err(ServiceError::Ai(format!(
+                    "Failed to load Gemma 3 GGUF weights: {e}"
+                )));
+            }
+        };
+        let active_device_label = device_label(&device);
 
         Ok(Self {
             model_id: spec.id.to_string(),
             model_dir: base_dir.to_path_buf(),
+            compute_preference: pref,
             weights,
             tokenizer,
             device,
+            active_device_label,
+            compute_note: note,
         })
     }
 
@@ -234,7 +477,8 @@ impl LoadedGemmaEngine {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(42);
-        let mut logits_processor = LogitsProcessor::new(seed, Some(0.35), Some(0.9));
+        // Stronger sampling discipline to prevent quantized 1B repetition loops.
+        let mut logits_processor = LogitsProcessor::new(seed, Some(0.45), Some(0.85));
 
         let mut input_tensor = Tensor::new(all_tokens.as_slice(), &self.device)
             .and_then(|t| t.unsqueeze(0))
@@ -242,6 +486,8 @@ impl LoadedGemmaEngine {
 
         let mut generated = Vec::with_capacity(max_new_tokens.min(MAX_GENERATE_TOKENS));
         let cap = max_new_tokens.clamp(16, MAX_GENERATE_TOKENS);
+        let mut identical_run = 0usize;
+        let mut last_tok: Option<u32> = None;
 
         for step in 0..cap {
             let pos = if step == 0 { 0 } else { prompt_len + step - 1 };
@@ -253,9 +499,9 @@ impl LoadedGemmaEngine {
                 .squeeze(0)
                 .map_err(|e| ServiceError::Ai(format!("Logits shape error: {e}")))?;
 
-            let penalty_ctx_start = all_tokens.len().saturating_sub(64);
+            let penalty_ctx_start = all_tokens.len().saturating_sub(128);
             next_logits =
-                apply_repeat_penalty(&next_logits, 1.12, &all_tokens[penalty_ctx_start..])
+                apply_repeat_penalty(&next_logits, 1.28, &all_tokens[penalty_ctx_start..])
                     .map_err(|e| ServiceError::Ai(format!("Repeat penalty error: {e}")))?;
 
             let next_token = logits_processor
@@ -266,8 +512,30 @@ impl LoadedGemmaEngine {
                 break;
             }
 
+            if last_tok == Some(next_token) {
+                identical_run += 1;
+                if identical_run >= 4 {
+                    break;
+                }
+            } else {
+                identical_run = 0;
+                last_tok = Some(next_token);
+            }
+
             generated.push(next_token);
             all_tokens.push(next_token);
+
+            // Detect repeating short token cycles (e.g. `• • • •` or 4-token loops).
+            let g_len = generated.len();
+            if g_len >= 12 {
+                let tail = &generated[g_len - 4..];
+                let prev = &generated[g_len - 8..g_len - 4];
+                let prev2 = &generated[g_len - 12..g_len - 8];
+                if tail == prev && prev == prev2 {
+                    generated.truncate(g_len - 8);
+                    break;
+                }
+            }
 
             input_tensor = Tensor::new(&[next_token], &self.device)
                 .and_then(|t| t.unsqueeze(0))
@@ -312,6 +580,7 @@ impl LocalLlmService {
             config: RwLock::new(LocalModelConfig {
                 model_dir,
                 selected_model_id: model_id,
+                compute_preference: ComputePreference::Auto,
             }),
             runtime: Mutex::new(None),
             inference_gate: Mutex::new(()),
@@ -336,13 +605,35 @@ impl LocalLlmService {
         let spec = find_model_spec(&cfg.selected_model_id).unwrap_or(&MODEL_CATALOG[0]);
         let installed = spec.files_present(&cfg.model_dir);
         let downloading = self.downloading.load(Ordering::SeqCst);
-        let loaded = self
-            .runtime
-            .try_lock()
-            .map(|guard| guard.as_ref().is_some_and(|e| e.model_id == spec.id))
-            .unwrap_or(false)
-            // If `inference_gate` is locked during blocking inference, model is resident (`BUG-058`).
-            || self.inference_gate.try_lock().is_err();
+        let gpu = detect_system_gpu();
+        let (loaded, active_device, compute_note) = match self.runtime.try_lock() {
+            Ok(guard) => {
+                if let Some(eng) = guard.as_ref().filter(|e| e.model_id == spec.id) {
+                    (
+                        true,
+                        eng.active_device_label.clone(),
+                        eng.compute_note.clone(),
+                    )
+                } else {
+                    let (_, note) = select_inference_device(cfg.compute_preference);
+                    let dev = if cfg.compute_preference == ComputePreference::Auto
+                        && is_cuda_compiled()
+                        && gpu.is_discrete_nvidia
+                    {
+                        "cuda:0".to_string()
+                    } else {
+                        "cpu".to_string()
+                    };
+                    (false, dev, note)
+                }
+            }
+            Err(_) => {
+                // If `inference_gate` is locked during blocking inference, model is resident (`BUG-058`).
+                let busy = self.inference_gate.try_lock().is_err();
+                let (_, note) = select_inference_device(cfg.compute_preference);
+                (busy, "cpu".to_string(), note)
+            }
+        };
         let last_error = self.last_error.read().await.clone();
 
         let gguf = spec.gguf_path(&cfg.model_dir);
@@ -375,6 +666,13 @@ impl LocalLlmService {
             gguf_path: installed.then(|| gguf.to_string_lossy().into_owned()),
             installed_bytes,
             last_error,
+            compute_preference: cfg.compute_preference,
+            active_device,
+            gpu_detected: gpu.detected,
+            gpu_name: gpu.name.clone(),
+            gpu_vram_mb: gpu.vram_mb,
+            cuda_compiled: is_cuda_compiled(),
+            compute_note,
         }
     }
 
@@ -418,6 +716,27 @@ impl LocalLlmService {
         }
         *self.last_error.write().await = None;
         Ok(self.status().await)
+    }
+
+    pub async fn set_compute_preference(
+        &self,
+        pref: ComputePreference,
+    ) -> Result<LocalModelStatus> {
+        let _gate = self.inference_gate.lock().await;
+        let changed = {
+            let mut cfg = self.config.write().await;
+            let c = cfg.compute_preference != pref;
+            cfg.compute_preference = pref;
+            c
+        };
+        if changed {
+            self.unload_model_locked().await;
+        }
+        Ok(self.status().await)
+    }
+
+    pub async fn configure_compute_preference(&self, pref: ComputePreference) {
+        self.config.write().await.compute_preference = pref;
     }
 
     pub async fn configure_from_saved(&self, model_dir: Option<PathBuf>, model_id: Option<String>) {
@@ -646,11 +965,18 @@ impl LocalLlmService {
         let formatted = format_gemma3_prompt(system_prompt, history, user_prompt);
         let epoch = self.unload_epoch.load(Ordering::SeqCst);
 
+        let pref = cfg.compute_preference;
         let existing = {
             let mut rt = self.runtime.lock().await;
             let engine = rt.take();
             match engine {
-                Some(e) if e.model_id == spec.id && e.model_dir == cfg.model_dir => Some(e),
+                Some(e)
+                    if e.model_id == spec.id
+                        && e.model_dir == cfg.model_dir
+                        && e.compute_preference == pref =>
+                {
+                    Some(e)
+                }
                 _ => None,
             }
         };
@@ -660,7 +986,7 @@ impl LocalLlmService {
             tokio::task::spawn_blocking(move || -> Result<(LoadedGemmaEngine, String)> {
                 let mut eng = match existing {
                     Some(e) => e,
-                    None => LoadedGemmaEngine::load(spec, &model_dir)?,
+                    None => LoadedGemmaEngine::load(spec, &model_dir, pref)?,
                 };
                 let reply = eng.generate(&formatted, max_tokens)?;
                 Ok((eng, reply))

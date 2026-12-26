@@ -43,6 +43,7 @@ pub const SETTING_LOCK_ON_WIN_LOCK: &str = "security_lock_on_win_lock";
 pub const SETTING_AUTO_SYNC: &str = "cloud_auto_sync_config";
 pub const SETTING_AI_MODEL_DIR: &str = "ai_local_model_dir";
 pub const SETTING_AI_MODEL_ID: &str = "ai_local_model_id";
+pub const SETTING_AI_COMPUTE_PREF: &str = "ai_local_compute_pref";
 pub const SETTING_SSH_AGENT_ENABLED: &str = "security_ssh_agent_enabled";
 pub const SETTING_SSH_AGENT_PIPE_MODE: &str = "security_ssh_agent_pipe_mode";
 pub const SETTING_MINIMIZE_TO_TRAY: &str = "ui_minimize_to_tray";

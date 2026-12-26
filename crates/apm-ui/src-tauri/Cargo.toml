@@ -10,6 +10,10 @@ rust-version.workspace = true
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+default = []
+ai-cuda = ["apm-services/ai-cuda"]
+
 [dependencies]
 apm-crypto = { path = "../../apm-crypto" }
 apm-core = { path = "../../apm-core" }

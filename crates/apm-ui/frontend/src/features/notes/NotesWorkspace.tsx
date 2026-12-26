@@ -1,13 +1,29 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Copy, MagnifyingGlass, NotePencil, PencilSimple, Plus, Trash } from "@phosphor-icons/react";
+import {
+  Copy,
+  MagnifyingGlass,
+  NotePencil,
+  PencilSimple,
+  Plus,
+  Sparkle,
+  Trash,
+} from "@phosphor-icons/react";
 import {
   Button,
   EmptyState,
   FieldLabel,
+  Modal,
   TextArea,
   TextInput,
 } from "../../components/UiPrimitives";
-import { callIpc, parseIpcError, type DecryptedNoteView, type NoteSummary } from "../../lib/ipc";
+import {
+  callIpc,
+  parseIpcError,
+  type DecryptedNoteView,
+  type NoteRewriteResult,
+  type NoteRewriteStyle,
+  type NoteSummary,
+} from "../../lib/ipc";
 import { CustomFieldsPanel } from "../../components/CustomFieldsPanel";
 
 interface NotesWorkspaceProps {
@@ -28,6 +44,31 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({ selectedId, onSe
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [aiStyle, setAiStyle] = useState<NoteRewriteStyle>("improve");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiResult, setAiResult] = useState<NoteRewriteResult | null>(null);
+
+  const runAiPolish = async (styleOverride?: NoteRewriteStyle) => {
+    const targetStyle = styleOverride ?? aiStyle;
+    if (!content.trim()) return;
+    setAiBusy(true);
+    setAiModalOpen(true);
+    setError(null);
+    try {
+      const res = await callIpc<NoteRewriteResult>("ai_rewrite_note", {
+        title,
+        content,
+        style: targetStyle,
+      });
+      setAiResult(res);
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   const loadList = async (q?: string) => {
     try {
@@ -215,7 +256,18 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({ selectedId, onSe
               />
             </div>
             <div>
-              <FieldLabel htmlFor="note-body">Encrypted Content</FieldLabel>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <FieldLabel htmlFor="note-body">Encrypted Content</FieldLabel>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!content.trim() || aiBusy}
+                  onClick={() => void runAiPolish()}
+                >
+                  <Sparkle size={14} className="text-[var(--accent-primary)]" />
+                  {aiBusy ? "Polishing…" : "Polish with AI"}
+                </Button>
+              </div>
               <TextArea
                 id="note-body"
                 rows={12}
@@ -291,6 +343,33 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({ selectedId, onSe
                   <PencilSimple size={14} />
                   Edit
                 </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    if (!detail) return;
+                    setEditing(true);
+                    setEditingId(detail.id);
+                    setTitle(detail.title);
+                    setContent(detail.content);
+                    setOverwriteConfirm(false);
+                    setAiResult(null);
+                    setAiModalOpen(true);
+                    setAiBusy(true);
+                    setError(null);
+                    callIpc<NoteRewriteResult>("ai_rewrite_note", {
+                      title: detail.title,
+                      content: detail.content,
+                      style: aiStyle,
+                    })
+                      .then((res) => setAiResult(res))
+                      .catch((err) => setError(parseIpcError(err).message))
+                      .finally(() => setAiBusy(false));
+                  }}
+                >
+                  <Sparkle size={14} className="text-[var(--accent-primary)]" />
+                  Polish with AI
+                </Button>
                 <Button size="sm" variant="danger" onClick={handleDelete}>
                   <Trash size={14} />
                   Delete
@@ -304,6 +383,90 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({ selectedId, onSe
           </div>
         )}
       </div>
+
+      <Modal
+        open={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        title="Polish Note with NullKey AI"
+        maxWidthClass="max-w-3xl"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                ["improve", "Clear & Professional"],
+                ["structured", "Structured"],
+                ["concise", "Concise"],
+                ["fix_grammar", "Fix Grammar"],
+              ] as [NoteRewriteStyle, string][]
+            ).map(([id, label]) => (
+              <Button
+                key={id}
+                size="sm"
+                variant={aiStyle === id ? "primary" : "secondary"}
+                disabled={aiBusy}
+                onClick={() => {
+                  setAiStyle(id);
+                  void runAiPolish(id);
+                }}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+
+          {aiResult?.privacy_note && (
+            <div className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-[11.5px] text-[var(--text-secondary)]">
+              {aiResult.privacy_note}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Original Note
+              </div>
+              <pre className="h-[260px] overflow-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 font-secret text-[12px] text-[var(--text-secondary)] whitespace-pre-wrap break-words selectable">
+                {content || "(Empty)"}
+              </pre>
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+                AI Polished Preview
+              </div>
+              <pre className="h-[260px] overflow-auto rounded-[8px] border border-emerald-500/30 bg-[var(--bg-canvas)] p-3 font-secret text-[12px] text-[var(--text-primary)] whitespace-pre-wrap break-words selectable">
+                {aiBusy
+                  ? "Polishing note locally…"
+                  : aiResult?.polished_content || "(Click a style to generate preview)"}
+              </pre>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => setAiModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={aiBusy || !content.trim()}
+              onClick={() => void runAiPolish()}
+            >
+              Regenerate
+            </Button>
+            <Button
+              variant="primary"
+              disabled={aiBusy || !aiResult?.polished_content}
+              onClick={() => {
+                if (!aiResult) return;
+                setContent(aiResult.polished_content);
+                setAiModalOpen(false);
+              }}
+            >
+              Apply Polished Note
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

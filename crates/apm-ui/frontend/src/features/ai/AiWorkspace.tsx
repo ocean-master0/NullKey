@@ -23,6 +23,7 @@ import {
   parseIpcError,
   subscribeEvent,
   type AiStatusView,
+  type ComputePreference,
   type DomainRiskReport,
   type DownloadProgress,
   type LocalDiskSpaceInfo,
@@ -36,9 +37,9 @@ import {
 type AiTab = "chat" | "analyze" | "suggest" | "audit" | "model";
 
 const STARTER_PROMPTS = [
-  "What can you do inside NullKey?",
+  "Generate a strong password between 20–24 characters (@#$%&!)",
+  "Hamko ek strong password do",
   "How does NullKey protect my vault keys?",
-  "Give me best practices for Master Password & 2FA",
   "How should I rotate weak or reused logins?",
 ];
 
@@ -383,6 +384,24 @@ export const AiWorkspace: React.FC = () => {
     try {
       await callIpc<LocalModelStatus>("ai_local_unload_model");
       setModelNotice("Local Gemma 3 weights unloaded from RAM. Disk files kept intact.");
+      await refreshAiState();
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    }
+  };
+
+  const handleSetComputePref = async (pref: ComputePreference) => {
+    setError(null);
+    setModelNotice(null);
+    try {
+      const next = await callIpc<LocalModelStatus>("ai_local_set_compute_pref", {
+        preference: pref,
+      });
+      setModelNotice(
+        pref === "auto"
+          ? `Compute mode set to Auto (${next.active_device.toUpperCase()}).`
+          : "Compute mode set to CPU.",
+      );
       await refreshAiState();
     } catch (err) {
       setError(parseIpcError(err).message);
@@ -917,6 +936,60 @@ export const AiWorkspace: React.FC = () => {
 
         {tab === "model" && (
           <div className="w-full space-y-5">
+            {/* Hardware Accelerator Card (Auto GPU / CPU Selection) */}
+            {localModel && (
+              <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                      <Cpu size={17} className="text-[var(--accent-primary)]" />
+                      Compute Engine (Automatic GPU / CPU Selection)
+                    </h3>
+                    <p className="text-[12.5px] text-[var(--text-secondary)] mt-1">
+                      {localModel.gpu_detected && localModel.gpu_name
+                        ? `Detected GPU: ${localModel.gpu_name}${
+                            localModel.gpu_vram_mb
+                              ? ` (${(localModel.gpu_vram_mb / 1024).toFixed(1)} GB VRAM)`
+                              : ""
+                          }`
+                        : "No discrete GPU detected — running reliably on CPU."}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={localModel.active_device.startsWith("cuda") ? "emerald" : "info"}>
+                      Active: {localModel.active_device.toUpperCase()}
+                    </Badge>
+                    <Badge tone={localModel.cuda_compiled ? "emerald" : "neutral"}>
+                      {localModel.cuda_compiled ? "CUDA Enabled" : "CPU Build"}
+                    </Badge>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant={localModel.compute_preference === "auto" ? "primary" : "secondary"}
+                    onClick={() => handleSetComputePref("auto")}
+                  >
+                    Auto (GPU if available, else CPU)
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={localModel.compute_preference === "cpu" ? "primary" : "secondary"}
+                    onClick={() => handleSetComputePref("cpu")}
+                  >
+                    Force CPU
+                  </Button>
+                </div>
+
+                {localModel.compute_note && (
+                  <p className="text-[11.5px] text-[var(--text-muted)] selectable">
+                    {localModel.compute_note}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Step 1: Custom C: / D: Model Storage Location */}
             <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
