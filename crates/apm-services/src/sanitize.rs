@@ -228,11 +228,7 @@ pub fn is_degenerate_ai_output(text: &str) -> bool {
                 || l.contains("%#%7890")
         })
         .count();
-    if fake_seq_hits >= 2 {
-        return true;
-    }
-
-    false
+    fake_seq_hits >= 2
 }
 
 /// Mask secret-like long alphanumeric/base64/symbol tokens before optional opted-in AI logging.
