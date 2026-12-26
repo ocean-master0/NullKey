@@ -371,6 +371,59 @@ export interface LocalDiskSpaceInfo {
   error: string | null;
 }
 
+export type LlamaBackend = "auto" | "vulkan" | "cuda" | "cpu";
+
+export interface LlamaModelSpecView {
+  id: string;
+  display_name: string;
+  description: string;
+  gguf_filename: string;
+  size_bytes: number;
+  estimated_vram_mb: number;
+  recommended: boolean;
+  installed: boolean;
+}
+
+export interface EngineProgress {
+  stage: string;
+  label: string;
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
+  speed_mbps: number;
+  error: string | null;
+}
+
+export interface LlamaEngineStatus {
+  root_dir: string;
+  engine_installed: boolean;
+  engine_version: string | null;
+  installed_backend: LlamaBackend | null;
+  backend_preference: LlamaBackend;
+  selected_model_id: string;
+  selected_model_name: string;
+  selected_model_installed: boolean;
+  running: boolean;
+  installing: boolean;
+  disk_used_bytes: number;
+  engine_bytes: number;
+  models_bytes: number;
+  gpu_detected: boolean;
+  gpu_name: string | null;
+  gpu_vram_mb: number | null;
+  last_error: string | null;
+  idle_unload_secs: number;
+}
+
+export interface CleanUninstallReport {
+  root_dir: string;
+  removed_bytes: number;
+  engine_removed: boolean;
+  models_removed: boolean;
+  root_removed: boolean;
+  remaining_errors: string[];
+}
+
 export interface AiStatusView {
   available: boolean;
   configured: boolean;
@@ -379,6 +432,7 @@ export interface AiStatusView {
   gateway_url: string | null;
   gateway_status: string;
   local_model: LocalModelStatus;
+  llama_engine: LlamaEngineStatus;
 }
 
 export interface PasswordAnalysisReport {

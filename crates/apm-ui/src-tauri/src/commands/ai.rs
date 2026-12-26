@@ -6,6 +6,9 @@ use apm_services::ai_assistant::{
     AiStatus, NoteRewriteResult, NoteRewriteStyle, PasswordAnalysisReport,
     PasswordAuditEntryMetadata, PasswordSuggestionItem, SecurityAuditReport,
 };
+use apm_services::llama_engine::{
+    CleanUninstallReport, LlamaBackend, LlamaEngineStatus, LlamaModelSpecView,
+};
 use apm_services::local_llm::{
     ComputePreference, LocalLlmService, LocalModelSpecView, LocalModelStatus, validate_writable_dir,
 };
@@ -15,7 +18,8 @@ use tauri::{AppHandle, Emitter, State};
 use crate::error::IpcResult;
 use crate::platform;
 use crate::state::{
-    ManagedState, SETTING_AI_COMPUTE_PREF, SETTING_AI_MODEL_DIR, SETTING_AI_MODEL_ID,
+    AppState, ManagedState, SETTING_AI_COMPUTE_PREF, SETTING_AI_MODEL_DIR, SETTING_AI_MODEL_ID,
+    SETTING_LLAMA_BACKEND, SETTING_LLAMA_MODEL_ID, SETTING_LLAMA_ROOT_DIR,
 };
 
 #[tauri::command]
@@ -438,4 +442,318 @@ pub async fn ai_local_set_compute_pref(
         }
     }
     Ok(status)
+}
+
+// ---------- Native llama.cpp GPU Engine IPC (`Spec 35`) ----------
+
+fn protected_vault_dirs(st: &AppState) -> Vec<PathBuf> {
+    vec![
+        st.root_dir.clone(),
+        st.config.paths.base_dir.clone(),
+        st.config.paths.data_dir.clone(),
+    ]
+}
+
+fn parse_llama_backend(raw: &str) -> LlamaBackend {
+    match raw {
+        "vulkan" => LlamaBackend::Vulkan,
+        "cuda" => LlamaBackend::Cuda,
+        "cpu" => LlamaBackend::Cpu,
+        _ => LlamaBackend::Auto,
+    }
+}
+
+#[tauri::command]
+pub async fn ai_engine_status(state: State<'_, ManagedState>) -> IpcResult<LlamaEngineStatus> {
+    let (engine, saved_dir, saved_backend, saved_model) = {
+        let st = state.0.read().await;
+        let (dir, backend, model) = match st.session.as_ref() {
+            Some(s) if !s.is_duress => (
+                s.db.get_setting::<String>(SETTING_LLAMA_ROOT_DIR)
+                    .ok()
+                    .flatten()
+                    .filter(|v| !v.trim().is_empty())
+                    .map(PathBuf::from),
+                s.db.get_setting::<String>(SETTING_LLAMA_BACKEND)
+                    .ok()
+                    .flatten()
+                    .map(|v| parse_llama_backend(&v)),
+                s.db.get_setting::<String>(SETTING_LLAMA_MODEL_ID)
+                    .ok()
+                    .flatten()
+                    .filter(|v| !v.trim().is_empty()),
+            ),
+            _ => (None, None, None),
+        };
+        (Arc::clone(&st.llama_engine), dir, backend, model)
+    };
+    if saved_dir.is_some() || saved_backend.is_some() || saved_model.is_some() {
+        engine
+            .configure_from_saved(saved_dir, saved_backend, saved_model)
+            .await;
+    }
+    Ok(engine.status().await)
+}
+
+#[tauri::command]
+pub async fn ai_engine_catalog(
+    state: State<'_, ManagedState>,
+    root_dir: Option<String>,
+) -> IpcResult<Vec<LlamaModelSpecView>> {
+    let engine = {
+        let st = state.0.read().await;
+        Arc::clone(&st.llama_engine)
+    };
+    let dir = match root_dir {
+        Some(d) if !d.trim().is_empty() => PathBuf::from(d),
+        _ => PathBuf::from(engine.status().await.root_dir),
+    };
+    Ok(engine.catalog(&dir))
+}
+
+#[tauri::command]
+pub async fn ai_engine_set_config(
+    state: State<'_, ManagedState>,
+    root_dir: Option<String>,
+    backend: Option<LlamaBackend>,
+    model_id: Option<String>,
+) -> IpcResult<LlamaEngineStatus> {
+    let (engine, protected, start_profile, start_epoch) = {
+        let mut st = state.0.write().await;
+        st.touch_activity();
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "AI Engine settings cannot be changed in Duress Mode.",
+            ));
+        }
+        (
+            Arc::clone(&st.llama_engine),
+            protected_vault_dirs(&st),
+            st.active_profile_id.clone(),
+            st.lock_epoch,
+        )
+    };
+
+    let dir_path = root_dir
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    let status = engine
+        .configure(dir_path, backend, model_id.clone(), &protected)
+        .await?;
+
+    {
+        let st = state.0.read().await;
+        if st.active_profile_id == start_profile
+            && st.lock_epoch == start_epoch
+            && let Ok(session) = st.require_session()
+            && !session.is_duress
+        {
+            if let Some(ref d) = root_dir
+                && !d.trim().is_empty()
+            {
+                let _ = session.db.save_setting(SETTING_LLAMA_ROOT_DIR, d);
+            }
+            if let Some(b) = backend {
+                let _ = session.db.save_setting(SETTING_LLAMA_BACKEND, &b.as_str());
+            }
+            if let Some(ref id) = model_id {
+                let _ = session.db.save_setting(SETTING_LLAMA_MODEL_ID, id);
+            }
+        }
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn ai_engine_install(
+    app: AppHandle,
+    state: State<'_, ManagedState>,
+    backend: LlamaBackend,
+    target_dir: Option<String>,
+) -> IpcResult<bool> {
+    let (engine, protected) = {
+        let mut st = state.0.write().await;
+        st.touch_activity();
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "AI Engine install is unavailable in Duress Mode.",
+            ));
+        }
+        if let Some(ref d) = target_dir
+            && !d.trim().is_empty()
+        {
+            let _ = session.db.save_setting(SETTING_LLAMA_ROOT_DIR, d);
+        }
+        let _ = session
+            .db
+            .save_setting(SETTING_LLAMA_BACKEND, &backend.as_str());
+        (Arc::clone(&st.llama_engine), protected_vault_dirs(&st))
+    };
+
+    let dir_opt = target_dir
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    tauri::async_runtime::spawn(async move {
+        let emit_app = app.clone();
+        let _ = engine
+            .install_engine(backend, dir_opt, &protected, move |p| {
+                let _ = emit_app.emit("ai-engine-progress", &p);
+            })
+            .await;
+        let _ = app.emit("ai-model-status-changed", ());
+    });
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn ai_engine_download_model(
+    app: AppHandle,
+    state: State<'_, ManagedState>,
+    model_id: String,
+    target_dir: Option<String>,
+) -> IpcResult<bool> {
+    let (engine, protected) = {
+        let mut st = state.0.write().await;
+        st.touch_activity();
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "Model download is unavailable in Duress Mode.",
+            ));
+        }
+        if let Some(ref d) = target_dir
+            && !d.trim().is_empty()
+        {
+            let _ = session.db.save_setting(SETTING_LLAMA_ROOT_DIR, d);
+        }
+        let _ = session.db.save_setting(SETTING_LLAMA_MODEL_ID, &model_id);
+        (Arc::clone(&st.llama_engine), protected_vault_dirs(&st))
+    };
+
+    let dir_opt = target_dir
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    tauri::async_runtime::spawn(async move {
+        let emit_app = app.clone();
+        let _ = engine
+            .download_model(&model_id, dir_opt, &protected, move |p| {
+                let _ = emit_app.emit("ai-engine-progress", &p);
+            })
+            .await;
+        let _ = app.emit("ai-model-status-changed", ());
+    });
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn ai_engine_cancel_install(state: State<'_, ManagedState>) -> IpcResult<bool> {
+    let engine = {
+        let st = state.0.read().await;
+        let _ = st.require_session()?;
+        Arc::clone(&st.llama_engine)
+    };
+    engine.cancel_install().await;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn ai_engine_unload(state: State<'_, ManagedState>) -> IpcResult<LlamaEngineStatus> {
+    let engine = {
+        let mut st = state.0.write().await;
+        st.touch_activity();
+        let _ = st.require_session()?;
+        Arc::clone(&st.llama_engine)
+    };
+    engine.unload().await;
+    Ok(engine.status().await)
+}
+
+#[tauri::command]
+pub async fn ai_engine_delete_engine(state: State<'_, ManagedState>) -> IpcResult<u64> {
+    let engine = {
+        let mut st = state.0.write().await;
+        st.touch_activity();
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "Cannot delete AI engine in Duress Mode.",
+            ));
+        }
+        Arc::clone(&st.llama_engine)
+    };
+    Ok(engine.delete_engine_only().await?)
+}
+
+#[tauri::command]
+pub async fn ai_engine_delete_model(
+    state: State<'_, ManagedState>,
+    model_id: String,
+) -> IpcResult<u64> {
+    let engine = {
+        let mut st = state.0.write().await;
+        st.touch_activity();
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "Cannot delete AI models in Duress Mode.",
+            ));
+        }
+        Arc::clone(&st.llama_engine)
+    };
+    Ok(engine.delete_model_only(&model_id).await?)
+}
+
+#[tauri::command]
+pub async fn ai_engine_uninstall_all(
+    state: State<'_, ManagedState>,
+) -> IpcResult<CleanUninstallReport> {
+    let (engine, llm, protected, start_profile, start_epoch) = {
+        let mut st = state.0.write().await;
+        st.touch_activity();
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "Clean uninstall is unavailable in Duress Mode.",
+            ));
+        }
+        (
+            Arc::clone(&st.llama_engine),
+            Arc::clone(&st.local_llm),
+            protected_vault_dirs(&st),
+            st.active_profile_id.clone(),
+            st.lock_epoch,
+        )
+    };
+
+    llm.cancel_download().await;
+    llm.unload_model().await;
+    let report = engine.clean_uninstall_all(&protected).await?;
+
+    {
+        let mut st = state.0.write().await;
+        if st.active_profile_id == start_profile
+            && st.lock_epoch == start_epoch
+            && let Ok(session) = st.require_session()
+            && !session.is_duress
+        {
+            let _ = session.db.save_setting(SETTING_LLAMA_ROOT_DIR, &"");
+            let _ = session.db.save_setting(SETTING_LLAMA_MODEL_ID, &"");
+            let _ = session.db.save_setting(SETTING_AI_MODEL_DIR, &"");
+            let _ = session.db.save_setting(SETTING_AI_MODEL_ID, &"");
+        }
+        let root_dir = st.root_dir.clone();
+        st.registry.shared_ai_model_dir = None;
+        st.registry.shared_ai_model_id = None;
+        let _ = st.registry.save(&root_dir);
+    }
+    Ok(report)
 }

@@ -137,7 +137,7 @@ pub fn sanitize_ai_response_preserve_lines(response: &str, max_chars: usize) -> 
         if is_short_marker && trimmed.chars().all(|c| !c.is_alphanumeric()) {
             continue;
         }
-        if trimmed.len() >= 10 && !seen_lines.insert(key) {
+        if trimmed.len() >= 6 && !seen_lines.insert(key) {
             continue;
         }
         kept_lines.push(trimmed.to_string());

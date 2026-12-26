@@ -16,6 +16,7 @@ use apm_services::behavioral_guard::{
 use apm_services::breach_check::BreachChecker;
 use apm_services::gateway_client::{GatewayClientConfig, PqcGatewayClient};
 use apm_services::gdrive::{AutoSyncConfig, GoogleDriveClient};
+use apm_services::llama_engine::LlamaEngineService;
 use apm_services::local_llm::LocalLlmService;
 use apm_services::quantum_safe::{PreviewTokenManager, UnlockedSafe};
 use apm_services::safe_shield::{SafeShieldManager, SafeTamperEvent};
@@ -44,6 +45,9 @@ pub const SETTING_AUTO_SYNC: &str = "cloud_auto_sync_config";
 pub const SETTING_AI_MODEL_DIR: &str = "ai_local_model_dir";
 pub const SETTING_AI_MODEL_ID: &str = "ai_local_model_id";
 pub const SETTING_AI_COMPUTE_PREF: &str = "ai_local_compute_pref";
+pub const SETTING_LLAMA_ROOT_DIR: &str = "ai_llama_root_dir";
+pub const SETTING_LLAMA_BACKEND: &str = "ai_llama_backend";
+pub const SETTING_LLAMA_MODEL_ID: &str = "ai_llama_model_id";
 pub const SETTING_SSH_AGENT_ENABLED: &str = "security_ssh_agent_enabled";
 pub const SETTING_SSH_AGENT_PIPE_MODE: &str = "security_ssh_agent_pipe_mode";
 pub const SETTING_MINIMIZE_TO_TRAY: &str = "ui_minimize_to_tray";
@@ -155,6 +159,7 @@ pub struct AppState {
     pub share_op_lock: Arc<Mutex<()>>,
     pub lock_epoch: u64,
     pub local_llm: Arc<LocalLlmService>,
+    pub llama_engine: Arc<LlamaEngineService>,
     pub ai: Arc<Mutex<AiAssistant>>,
     pub ai_clear_handle: AiClearHandle,
     pub gdrive: Arc<tokio::sync::Mutex<GoogleDriveClient>>,
@@ -197,6 +202,7 @@ pub struct ManagedState(pub SharedState);
 impl AppState {
     pub fn build_ai_assistant(
         local_llm: Arc<LocalLlmService>,
+        llama_engine: Arc<LlamaEngineService>,
     ) -> (Arc<Mutex<AiAssistant>>, AiClearHandle) {
         let gateway = GatewayClientConfig::from_env()
             .ok()
@@ -205,7 +211,7 @@ impl AppState {
         let ollama_host = std::env::var("OLLAMA_HOST")
             .ok()
             .filter(|s| !s.trim().is_empty());
-        let assistant = AiAssistant::with_local_llm(gateway, ollama_host, local_llm);
+        let assistant = AiAssistant::with_backends(gateway, ollama_host, local_llm, llama_engine);
         let clear_handle = assistant.clear_handle();
         (Arc::new(Mutex::new(assistant)), clear_handle)
     }
@@ -286,7 +292,10 @@ impl AppState {
         let model_id = registry.shared_ai_model_id.clone();
 
         let local_llm = Arc::new(LocalLlmService::new(model_dir, model_id));
-        let (ai, ai_clear_handle) = Self::build_ai_assistant(Arc::clone(&local_llm));
+        let llama_root = LlamaEngineService::default_root_dir(&root_dir);
+        let llama_engine = Arc::new(LlamaEngineService::new(llama_root, None));
+        let (ai, ai_clear_handle) =
+            Self::build_ai_assistant(Arc::clone(&local_llm), Arc::clone(&llama_engine));
         let gdrive = GoogleDriveClient::from_paths(&config.paths);
 
         let mut login_trackers = HashMap::new();
@@ -315,6 +324,7 @@ impl AppState {
             share_op_lock: Arc::new(Mutex::new(())),
             lock_epoch: 0,
             local_llm,
+            llama_engine,
             ai,
             ai_clear_handle,
             gdrive: Arc::new(tokio::sync::Mutex::new(gdrive)),
@@ -728,6 +738,7 @@ impl AppState {
             ssh_agent: self.ssh_agent.take(),
             sync_handle: self.auto_sync_handle.take(),
             local_llm: Arc::clone(&self.local_llm),
+            llama_engine: Arc::clone(&self.llama_engine),
             ai: Arc::clone(&self.ai),
             ai_clear: self.ai_clear_handle.clone(),
         }
@@ -739,6 +750,7 @@ pub struct LockCleanupHandles {
     pub ssh_agent: Option<SshAgentHandle>,
     pub sync_handle: Option<JoinHandle<()>>,
     pub local_llm: Arc<LocalLlmService>,
+    pub llama_engine: Arc<LlamaEngineService>,
     pub ai: Arc<Mutex<AiAssistant>>,
     pub ai_clear: AiClearHandle,
 }
@@ -764,6 +776,8 @@ pub async fn lock_vault_and_wipe(shared: &SharedState, app: Option<&AppHandle>, 
 
     handles.local_llm.cancel_download().await;
     handles.local_llm.unload_model().await;
+    handles.llama_engine.cancel_install().await;
+    handles.llama_engine.unload().await;
     handles.ai_clear.invalidate();
     if let Ok(mut guard) = handles.ai.try_lock() {
         guard.clear_conversation();
@@ -817,6 +831,11 @@ pub fn spawn_idle_monitor(shared: SharedState, app: AppHandle) {
                     None
                 }
             };
+            let llama_idle = {
+                let st = shared.read().await;
+                Arc::clone(&st.llama_engine)
+            };
+            let _ = llama_idle.unload_if_idle().await;
             if let Some(reason) = lock_reason {
                 lock_vault_and_wipe(&shared, Some(&app), reason).await;
             }

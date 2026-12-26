@@ -23,9 +23,14 @@ import {
   parseIpcError,
   subscribeEvent,
   type AiStatusView,
+  type CleanUninstallReport,
   type ComputePreference,
   type DomainRiskReport,
   type DownloadProgress,
+  type EngineProgress,
+  type LlamaBackend,
+  type LlamaEngineStatus,
+  type LlamaModelSpecView,
   type LocalDiskSpaceInfo,
   type LocalModelSpecView,
   type LocalModelStatus,
@@ -33,6 +38,7 @@ import {
   type PasswordSuggestionItem,
   type SecurityAuditReport,
 } from "../../lib/ipc";
+import { LocalAiUninstallModal } from "./LocalAiUninstallModal";
 
 type AiTab = "chat" | "analyze" | "suggest" | "audit" | "model";
 
@@ -159,6 +165,15 @@ export const AiWorkspace: React.FC = () => {
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
   const [modelNotice, setModelNotice] = useState<string | null>(null);
 
+  const [llamaStatus, setLlamaStatus] = useState<LlamaEngineStatus | null>(null);
+  const [llamaCatalog, setLlamaCatalog] = useState<LlamaModelSpecView[]>([]);
+  const [llamaDiskInfo, setLlamaDiskInfo] = useState<LocalDiskSpaceInfo | null>(null);
+  const [llamaDirInput, setLlamaDirInput] = useState("");
+  const [llamaBackendChoice, setLlamaBackendChoice] = useState<LlamaBackend>("auto");
+  const [engineProgress, setEngineProgress] = useState<EngineProgress | null>(null);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
+  const [uninstallBusy, setUninstallBusy] = useState(false);
+
   const [messages, setMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
@@ -185,17 +200,31 @@ export const AiWorkspace: React.FC = () => {
 
   const refreshAiState = useCallback(async () => {
     try {
-      const [st, cat] = await Promise.all([
+      const [st, cat, llStatus] = await Promise.all([
         callIpc<AiStatusView>("ai_status"),
         callIpc<LocalModelSpecView[]>("ai_local_catalog"),
+        callIpc<LlamaEngineStatus>("ai_engine_status"),
       ]);
       setStatus(st);
       setCatalog(cat);
       setCustomDirInput(st.local_model.model_dir);
-      const disk = await callIpc<LocalDiskSpaceInfo>("ai_local_disk_space", {
-        dir: st.local_model.model_dir,
-      });
+      setLlamaStatus(llStatus);
+      setLlamaDirInput(llStatus.root_dir);
+      setLlamaBackendChoice(llStatus.backend_preference);
+      const [disk, llDisk, llCat] = await Promise.all([
+        callIpc<LocalDiskSpaceInfo>("ai_local_disk_space", {
+          dir: st.local_model.model_dir,
+        }),
+        callIpc<LocalDiskSpaceInfo>("ai_local_disk_space", {
+          dir: llStatus.root_dir,
+        }),
+        callIpc<LlamaModelSpecView[]>("ai_engine_catalog", {
+          rootDir: llStatus.root_dir,
+        }),
+      ]);
       setDiskInfo(disk);
+      setLlamaDiskInfo(llDisk);
+      setLlamaCatalog(llCat);
     } catch {
       // Ignore background refresh error
     }
@@ -206,6 +235,7 @@ export const AiWorkspace: React.FC = () => {
 
     let active = true;
     let unlistenProgress: (() => void) | undefined;
+    let unlistenEngineProgress: (() => void) | undefined;
     let unlistenStatus: (() => void) | undefined;
 
     subscribeEvent<DownloadProgress>("ai-model-download-progress", (prog) => {
@@ -237,6 +267,35 @@ export const AiWorkspace: React.FC = () => {
       })
       .catch(() => {});
 
+    subscribeEvent<EngineProgress>("ai-engine-progress", (prog) => {
+      if (!active) return;
+      if (prog.stage === "completed") {
+        setEngineProgress(null);
+        setModelNotice(prog.label || "AI Engine operation completed and SHA-256 verified.");
+        refreshAiState();
+      } else if (prog.stage === "failed") {
+        setEngineProgress(null);
+        if (prog.error) {
+          setError(prog.error);
+        }
+        refreshAiState();
+      } else if (prog.stage === "cancelled") {
+        setEngineProgress(null);
+        setModelNotice("AI Engine download cancelled.");
+        refreshAiState();
+      } else {
+        setEngineProgress(prog);
+      }
+    })
+      .then((fn) => {
+        if (active) {
+          unlistenEngineProgress = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+
     subscribeEvent<void>("ai-model-status-changed", () => {
       if (active) refreshAiState();
     })
@@ -252,6 +311,7 @@ export const AiWorkspace: React.FC = () => {
     return () => {
       active = false;
       unlistenProgress?.();
+      unlistenEngineProgress?.();
       unlistenStatus?.();
     };
   }, [refreshAiState]);
@@ -421,7 +481,158 @@ export const AiWorkspace: React.FC = () => {
     }
   };
 
+  // ---------- Native llama.cpp GPU Engine Handlers (Spec 35) ----------
+
+  const applyLlamaConfig = async (opts: {
+    rootDir?: string | null;
+    backend?: LlamaBackend | null;
+    modelId?: string | null;
+  }) => {
+    setError(null);
+    setModelNotice(null);
+    try {
+      const next = await callIpc<LlamaEngineStatus>("ai_engine_set_config", {
+        rootDir: opts.rootDir ?? null,
+        backend: opts.backend ?? null,
+        modelId: opts.modelId ?? null,
+      });
+      setLlamaStatus(next);
+      setLlamaDirInput(next.root_dir);
+      setLlamaBackendChoice(next.backend_preference);
+      if (opts.rootDir) {
+        setModelNotice(`Local AI Engine storage folder set to: ${next.root_dir}`);
+      } else if (opts.backend) {
+        setModelNotice(`Engine backend preference set to: ${opts.backend.toUpperCase()}`);
+      } else if (opts.modelId) {
+        setModelNotice(`Active GPU model set to: ${next.selected_model_name}`);
+      }
+      await refreshAiState();
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    }
+  };
+
+  const handleBrowseLlamaFolder = async () => {
+    setError(null);
+    try {
+      const chosen = await open({
+        directory: true,
+        multiple: false,
+        defaultPath: llamaStatus?.root_dir,
+        title: "Choose Folder for NullKey Local GPU AI (engine\\ + models\\)",
+      });
+      if (typeof chosen === "string" && chosen.trim()) {
+        await applyLlamaConfig({ rootDir: chosen.trim() });
+      }
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    }
+  };
+
+  const handleInstallEngine = async () => {
+    setError(null);
+    setModelNotice(null);
+    try {
+      await callIpc<boolean>("ai_engine_install", {
+        backend: llamaBackendChoice,
+        targetDir: llamaDirInput.trim() || llamaStatus?.root_dir || null,
+      });
+      await refreshAiState();
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    }
+  };
+
+  const handleDownloadLlamaModel = async (modelId: string) => {
+    setError(null);
+    setModelNotice(null);
+    try {
+      await callIpc<boolean>("ai_engine_download_model", {
+        modelId,
+        targetDir: llamaDirInput.trim() || llamaStatus?.root_dir || null,
+      });
+      await refreshAiState();
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    }
+  };
+
+  const handleCancelEngineInstall = async () => {
+    try {
+      await callIpc<boolean>("ai_engine_cancel_install");
+      await refreshAiState();
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    }
+  };
+
+  const handleUnloadLlamaVram = async () => {
+    setError(null);
+    try {
+      await callIpc<LlamaEngineStatus>("ai_engine_unload");
+      setModelNotice("llama-server stopped and GPU VRAM released. Disk files kept intact.");
+      await refreshAiState();
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    }
+  };
+
+  const handleDeleteEngineOnly = async () => {
+    setError(null);
+    setModelNotice(null);
+    try {
+      const freed = await callIpc<number>("ai_engine_delete_engine");
+      setModelNotice(`Engine removed (${formatBytes(freed)} freed). Downloaded models kept intact.`);
+      await refreshAiState();
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    }
+  };
+
+  const handleDeleteLlamaModelOnly = async (modelId: string) => {
+    setError(null);
+    setModelNotice(null);
+    try {
+      const freed = await callIpc<number>("ai_engine_delete_model", { modelId });
+      setModelNotice(`Model file deleted (${formatBytes(freed)} freed).`);
+      await refreshAiState();
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    }
+  };
+
+  const handleConfirmCleanUninstall = async () => {
+    setUninstallBusy(true);
+    setError(null);
+    setModelNotice(null);
+    try {
+      const report = await callIpc<CleanUninstallReport>("ai_engine_uninstall_all");
+      setUninstallOpen(false);
+      setEngineProgress(null);
+      setDownloadProgress(null);
+      if (report.remaining_errors.length > 0) {
+        setError(
+          `Clean Uninstall freed ${formatBytes(report.removed_bytes)}, with warnings: ${report.remaining_errors.join("; ")}`,
+        );
+      } else {
+        setModelNotice(
+          `Clean Uninstall complete: removed ${formatBytes(report.removed_bytes)} from ${report.root_dir}. Your encrypted vault was not touched.`,
+        );
+      }
+      await refreshAiState();
+    } catch (err) {
+      setError(parseIpcError(err).message);
+    } finally {
+      setUninstallBusy(false);
+    }
+  };
+
   const localModel = status?.local_model;
+  const activeLlama = llamaStatus ?? status?.llama_engine ?? null;
+  const llamaBackendLabel = activeLlama?.installed_backend
+    ? activeLlama.installed_backend.toUpperCase()
+    : activeLlama?.backend_preference.toUpperCase() ?? "AUTO";
+  const llamaReady = Boolean(activeLlama?.engine_installed && activeLlama?.selected_model_installed);
 
   return (
     <div className="h-full flex flex-col bg-[var(--bg-canvas)] min-h-0">
@@ -438,7 +649,13 @@ export const AiWorkspace: React.FC = () => {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {localModel?.loaded_in_memory && (
+          {activeLlama?.running && (
+            <Button size="sm" variant="ghost" onClick={handleUnloadLlamaVram}>
+              <Cpu size={14} />
+              Unload VRAM
+            </Button>
+          )}
+          {!activeLlama?.running && localModel?.loaded_in_memory && (
             <Button size="sm" variant="ghost" onClick={handleUnloadRam}>
               <Cpu size={14} />
               Unload RAM
@@ -446,16 +663,24 @@ export const AiWorkspace: React.FC = () => {
           )}
           <Button size="sm" variant="secondary" onClick={() => setTab("model")}>
             <HardDrive size={14} />
-            {localModel?.installed ? "Local Gemma 3 Ready" : "Local AI Setup (C: / D:)"}
-          </Button>
-          <Badge tone={status?.available ? "emerald" : "neutral"}>
-            {localModel?.loaded_in_memory
-              ? "Gemma 3 Loaded (RAM)"
+            {llamaReady
+              ? `GPU Engine Ready (${llamaBackendLabel})`
               : localModel?.installed
-                ? "Gemma 3 Ready (Pure Rust)"
-                : status?.available
-                  ? "Online (ML-KEM-1024 + TLS)"
-                  : "Offline Deterministic"}
+                ? "Local Gemma 3 Ready"
+                : "Local AI Engine (C: / D:)"}
+          </Button>
+          <Badge tone={llamaReady || status?.available ? "emerald" : "neutral"}>
+            {activeLlama?.running
+              ? `Native llama.cpp (${llamaBackendLabel} Active)`
+              : llamaReady
+                ? `Native llama.cpp (${llamaBackendLabel})`
+                : localModel?.loaded_in_memory
+                  ? "Gemma 3 Loaded (RAM)"
+                  : localModel?.installed
+                    ? "Gemma 3 Ready (Pure Rust)"
+                    : status?.available
+                      ? "Online (ML-KEM-1024 + TLS)"
+                      : "Offline Deterministic"}
           </Badge>
         </div>
       </div>
@@ -467,7 +692,7 @@ export const AiWorkspace: React.FC = () => {
           ["analyze", "Analyze Password"],
           ["suggest", "Smart Suggestions"],
           ["audit", "Vault Security Audit"],
-          ["model", "Local Model (C: / D:)"],
+          ["model", "Local AI Engine (C: / D:)"],
         ].map(([id, label]) => (
           <button
             key={id}
@@ -514,16 +739,16 @@ export const AiWorkspace: React.FC = () => {
       <div className="flex-1 overflow-y-auto px-7 py-5 min-h-0">
         {tab === "chat" && (
           <div className="w-full h-full flex flex-col gap-3 min-h-0">
-            {!localModel?.installed && !status?.available && (
+            {!llamaReady && !localModel?.installed && !status?.available && (
               <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="text-[12.5px] text-[var(--text-secondary)]">
-                  Running on built-in offline heuristics (no model downloaded). Want optional local
-                  <strong className="text-[var(--text-primary)]"> Google Gemma 3</strong> saved on
-                  your chosen <strong className="text-[var(--text-primary)]">C: or D:</strong> drive?
+                  Running on built-in offline heuristics (no model downloaded). Want native GPU-accelerated{" "}
+                  <strong className="text-[var(--text-primary)]">llama.cpp (Vulkan / CUDA)</strong>{" "}
+                  saved on your chosen <strong className="text-[var(--text-primary)]">C: or D:</strong> drive?
                 </div>
                 <Button size="sm" variant="primary" onClick={() => setTab("model")}>
                   <DownloadSimple size={14} />
-                  Choose Folder & Download
+                  Setup Local AI Engine
                 </Button>
               </div>
             )}
@@ -936,81 +1161,71 @@ export const AiWorkspace: React.FC = () => {
 
         {tab === "model" && (
           <div className="w-full space-y-5">
-            {/* Hardware Accelerator Card (Auto GPU / CPU Selection) */}
-            {localModel && (
+            {/* Hardware & Engine Status Strip */}
+            {activeLlama && (
               <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
                       <Cpu size={17} className="text-[var(--accent-primary)]" />
-                      Compute Engine (Automatic GPU / CPU Selection)
+                      Native GPU AI Engine (llama.cpp · No Ollama Required)
                     </h3>
                     <p className="text-[12.5px] text-[var(--text-secondary)] mt-1">
-                      {localModel.gpu_detected && localModel.gpu_name
-                        ? `Detected GPU: ${localModel.gpu_name}${
-                            localModel.gpu_vram_mb
-                              ? ` (${(localModel.gpu_vram_mb / 1024).toFixed(1)} GB VRAM)`
+                      {activeLlama.gpu_detected && activeLlama.gpu_name
+                        ? `Detected GPU: ${activeLlama.gpu_name}${
+                            activeLlama.gpu_vram_mb
+                              ? ` (${(activeLlama.gpu_vram_mb / 1024).toFixed(1)} GB VRAM)`
                               : ""
                           }`
-                        : "No discrete GPU detected — running reliably on CPU."}
+                        : "No discrete GPU detected — CPU backend available."}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={localModel.active_device.startsWith("cuda") ? "emerald" : "info"}>
-                      Active: {localModel.active_device.toUpperCase()}
+                    <Badge tone={activeLlama.engine_installed ? "emerald" : "neutral"}>
+                      {activeLlama.engine_installed
+                        ? `${activeLlama.engine_version ?? "llama.cpp"} · ${llamaBackendLabel}`
+                        : "Engine Not Installed"}
                     </Badge>
-                    <Badge tone={localModel.cuda_compiled ? "emerald" : "neutral"}>
-                      {localModel.cuda_compiled ? "CUDA Enabled" : "CPU Build"}
+                    <Badge tone={activeLlama.running ? "emerald" : "info"}>
+                      {activeLlama.running
+                        ? "Running (VRAM Active)"
+                        : `Idle (Auto-unload ${Math.round(activeLlama.idle_unload_secs / 60)}m)`}
+                    </Badge>
+                    <Badge tone="neutral">
+                      Disk: {formatBytes(activeLlama.disk_used_bytes)}
                     </Badge>
                   </div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant={localModel.compute_preference === "auto" ? "primary" : "secondary"}
-                    onClick={() => handleSetComputePref("auto")}
-                  >
-                    Auto (GPU if available, else CPU)
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={localModel.compute_preference === "cpu" ? "primary" : "secondary"}
-                    onClick={() => handleSetComputePref("cpu")}
-                  >
-                    Force CPU
-                  </Button>
-                </div>
-
-                {localModel.compute_note && (
-                  <p className="text-[11.5px] text-[var(--text-muted)] selectable">
-                    {localModel.compute_note}
+                {activeLlama.last_error && (
+                  <p className="text-[12px] text-[var(--danger)] selectable">
+                    {activeLlama.last_error}
                   </p>
                 )}
               </div>
             )}
 
-            {/* Step 1: Custom C: / D: Model Storage Location */}
+            {/* Step 1: Unified Custom Storage Folder (C: / D:) */}
             <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
                     <HardDrive size={17} className="text-[var(--accent-primary)]" />
-                    Step 1: Model Storage Folder (C: / D: / Custom Location)
+                    Step 1: Storage Folder (C: / D: / Custom Location)
                   </h3>
                   <p className="text-[12.5px] text-[var(--text-secondary)] mt-1">
-                    Only AI model files (.gguf and tokenizer.json) are saved here. Your encrypted
-                    NullKey vault stays safely inside AppData.
+                    Both <code>engine\</code> and <code>models\</code> are stored strictly inside
+                    this folder with an ownership marker for safe 1-click Clean Uninstall. Your
+                    encrypted vault stays inside AppData.
                   </p>
                 </div>
-                {diskInfo && (
+                {llamaDiskInfo && (
                   <div className="flex items-center gap-2">
-                    <Badge tone={diskInfo.writable ? "emerald" : "danger"}>
-                      {diskInfo.writable ? "Writable" : "Not Writable"}
+                    <Badge tone={llamaDiskInfo.writable ? "emerald" : "danger"}>
+                      {llamaDiskInfo.writable ? "Writable" : "Not Writable"}
                     </Badge>
-                    {diskInfo.free_bytes !== null && (
-                      <Badge tone={diskInfo.enough_for_1b ? "neutral" : "warning"}>
-                        {formatBytes(diskInfo.free_bytes)} Free
+                    {llamaDiskInfo.free_bytes !== null && (
+                      <Badge tone={llamaDiskInfo.free_bytes >= 3_000_000_000 ? "neutral" : "warning"}>
+                        {formatBytes(llamaDiskInfo.free_bytes)} Free
                       </Badge>
                     )}
                   </div>
@@ -1020,15 +1235,15 @@ export const AiWorkspace: React.FC = () => {
               <div className="flex flex-wrap gap-2 items-center">
                 <div className="flex-1 min-w-[260px]">
                   <TextInput
-                    value={customDirInput}
-                    onChange={(e) => setCustomDirInput(e.target.value)}
-                    placeholder="e.g. D:\NullKeyModels or C:\Users\...\NullKey\models"
+                    value={llamaDirInput}
+                    onChange={(e) => setLlamaDirInput(e.target.value)}
+                    placeholder="e.g. D:\NullKeyAI or C:\Users\...\NullKeyAI"
                   />
                 </div>
                 <Button
                   variant="secondary"
-                  disabled={Boolean(localModel?.downloading)}
-                  onClick={handleBrowseFolder}
+                  disabled={Boolean(activeLlama?.installing)}
+                  onClick={handleBrowseLlamaFolder}
                 >
                   <FolderOpen size={15} />
                   Browse (C: / D:)
@@ -1036,180 +1251,464 @@ export const AiWorkspace: React.FC = () => {
                 <Button
                   variant="primary"
                   disabled={
-                    Boolean(localModel?.downloading) ||
-                    !customDirInput.trim() ||
-                    customDirInput.trim() === localModel?.model_dir
+                    Boolean(activeLlama?.installing) ||
+                    !llamaDirInput.trim() ||
+                    llamaDirInput.trim() === activeLlama?.root_dir
                   }
-                  onClick={() => applyCustomDirectory(customDirInput.trim())}
+                  onClick={() => applyLlamaConfig({ rootDir: llamaDirInput.trim() })}
                 >
                   Apply Path
                 </Button>
-                <Button
-                  variant="ghost"
-                  disabled={Boolean(localModel?.downloading)}
-                  onClick={handleResetDefaultDir}
-                >
-                  Reset Default
-                </Button>
               </div>
-              {diskInfo?.error && (
-                <div className="text-[12px] text-[var(--danger)]">{diskInfo.error}</div>
+              {llamaDiskInfo?.error && (
+                <div className="text-[12px] text-[var(--danger)]">{llamaDiskInfo.error}</div>
               )}
             </div>
 
-            {/* Active Download Progress Banner */}
-            {(downloadProgress || localModel?.downloading) && (
-              <div className="rounded-[10px] bg-[var(--bg-surface)] border border-emerald-500/30 p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                    {downloadProgress?.stage === "verifying_model" ||
-                    downloadProgress?.stage === "verifying_tokenizer"
-                      ? "Verifying SHA-256 checksum…"
-                      : "Downloading Gemma 3 GGUF (TLS + SHA-256)…"}
+            {/* Step 2: GPU Engine Setup (llama.cpp) */}
+            <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                    Step 2: GPU Engine Setup (Pinned Official llama.cpp b13718)
+                  </h3>
+                  <p className="text-[12.5px] text-[var(--text-secondary)] mt-1">
+                    Vulkan is recommended by default (~31 MB, works on NVIDIA RTX, AMD &amp; Intel
+                    with zero CUDA bloat). Every archive is SHA-256 verified before extraction.
+                  </p>
+                </div>
+                <Badge tone="neutral">
+                  Engine size on disk: {formatBytes(activeLlama?.engine_bytes ?? 0)}
+                </Badge>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    ["auto", "Auto (Recommended)"],
+                    ["vulkan", "Vulkan (RTX / AMD / Intel)"],
+                    ["cuda", "CUDA 12.4 (~784 MB)"],
+                    ["cpu", "CPU Only"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <Button
+                    key={id}
+                    size="sm"
+                    variant={llamaBackendChoice === id ? "primary" : "secondary"}
+                    disabled={Boolean(activeLlama?.installing)}
+                    onClick={() => {
+                      setLlamaBackendChoice(id);
+                      void applyLlamaConfig({ backend: id });
+                    }}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+
+              {(engineProgress || activeLlama?.installing) && (
+                <div className="rounded-[8px] border border-emerald-500/30 bg-[var(--bg-canvas)] p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {engineProgress?.label || "Working…"}
+                    </span>
+                    <div className="flex items-center gap-3 text-[12px] text-[var(--text-secondary)]">
+                      {engineProgress && engineProgress.total_bytes > 0 && (
+                        <span>
+                          {formatBytes(engineProgress.downloaded_bytes)} /{" "}
+                          {formatBytes(engineProgress.total_bytes)} ·{" "}
+                          {engineProgress.percent.toFixed(1)}%
+                          {engineProgress.speed_mbps > 0 ? ` (${engineProgress.speed_mbps} MB/s)` : ""}
+                        </span>
+                      )}
+                      <Button size="sm" variant="ghost" onClick={handleCancelEngineInstall}>
+                        <XCircle size={14} />
+                        Cancel
+                      </Button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3 text-[12px] text-[var(--text-secondary)]">
-                    {downloadProgress && (
-                      <span>
-                        {formatBytes(downloadProgress.downloaded_bytes)} /{" "}
-                        {formatBytes(downloadProgress.total_bytes)} ·{" "}
-                        {downloadProgress.percent.toFixed(1)}% ({downloadProgress.speed_mbps} MB/s)
-                      </span>
-                    )}
-                    <Button size="sm" variant="ghost" onClick={handleCancelDownload}>
-                      <XCircle size={14} />
-                      Cancel
-                    </Button>
+                  <div className="h-2 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--accent-primary)] transition-all duration-200"
+                      style={{ width: `${Math.min(100, engineProgress?.percent ?? 4)}%` }}
+                    />
                   </div>
                 </div>
-                <div className="h-2 w-full rounded-full bg-[var(--bg-canvas)] overflow-hidden">
-                  <div
-                    className="h-full bg-[var(--accent-primary)] transition-all duration-200"
-                    style={{ width: `${Math.min(100, downloadProgress?.percent ?? 4)}%` }}
-                  />
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  variant="primary"
+                  disabled={
+                    Boolean(activeLlama?.installing) ||
+                    (llamaDiskInfo ? !llamaDiskInfo.writable : false)
+                  }
+                  onClick={handleInstallEngine}
+                >
+                  <DownloadSimple size={15} />
+                  {activeLlama?.engine_installed ? "Reinstall / Switch Engine" : "Install GPU Engine"}
+                </Button>
+                {activeLlama?.running && (
+                  <Button variant="secondary" onClick={handleUnloadLlamaVram}>
+                    <Cpu size={15} />
+                    Unload VRAM
+                  </Button>
+                )}
+                {activeLlama?.engine_installed && (
+                  <Button
+                    variant="ghost"
+                    disabled={Boolean(activeLlama?.installing)}
+                    onClick={handleDeleteEngineOnly}
+                  >
+                    <Trash size={15} />
+                    Delete Engine Only
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* Step 3: Smart Model Cards */}
+            <div className="space-y-3">
+              <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                Step 3: Choose a Local Security Model (.gguf)
+              </h3>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {llamaCatalog.map((spec) => {
+                  const isSelected = activeLlama?.selected_model_id === spec.id;
+                  const isRunning = isSelected && Boolean(activeLlama?.running);
+                  return (
+                    <div
+                      key={spec.id}
+                      className={`rounded-[10px] bg-[var(--bg-surface)] border p-5 flex flex-col justify-between gap-4 ${
+                        isSelected
+                          ? "border-[var(--accent-primary)]"
+                          : "border-[var(--border-hairline)]"
+                      }`}
+                    >
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[14px] font-semibold text-[var(--text-primary)]">
+                            {spec.display_name}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {spec.recommended && <Badge tone="emerald">Recommended</Badge>}
+                            {spec.installed && (
+                              <Badge tone={isRunning ? "emerald" : "neutral"}>
+                                {isRunning ? "Active in VRAM" : "Installed"}
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-[12.5px] text-[var(--text-secondary)]">
+                          {spec.description}
+                        </p>
+                        <div className="text-[11.5px] text-[var(--text-muted)] space-y-0.5">
+                          <div>
+                            Download Size: {formatBytes(spec.size_bytes)} · VRAM Estimate: ~
+                            {spec.estimated_vram_mb} MB
+                          </div>
+                          <div className="truncate">File: {spec.gguf_filename}</div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                        {!spec.installed ? (
+                          <Button
+                            variant="primary"
+                            disabled={
+                              Boolean(activeLlama?.installing) ||
+                              (llamaDiskInfo ? !llamaDiskInfo.writable : false)
+                            }
+                            onClick={() => handleDownloadLlamaModel(spec.id)}
+                          >
+                            <DownloadSimple size={15} />
+                            Download Model ({formatBytes(spec.size_bytes)})
+                          </Button>
+                        ) : (
+                          <>
+                            {isSelected ? (
+                              <Badge tone="emerald">
+                                <CheckCircle size={12} className="mr-1" />
+                                Active Model
+                              </Badge>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                onClick={() => applyLlamaConfig({ modelId: spec.id })}
+                              >
+                                Set Active
+                              </Button>
+                            )}
+                            {isRunning && (
+                              <Button size="sm" variant="secondary" onClick={handleUnloadLlamaVram}>
+                                <Cpu size={14} />
+                                Unload VRAM
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={Boolean(activeLlama?.installing)}
+                              onClick={() => handleDeleteLlamaModelOnly(spec.id)}
+                            >
+                              <Trash size={14} />
+                              Delete Model Only
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 1-Click Clean Uninstall Footer */}
+            {activeLlama && (
+              <div className="rounded-[10px] bg-[var(--bg-surface)] border border-red-500/25 p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    1-Click Clean Uninstall
+                  </div>
+                  <p className="text-[12.5px] text-[var(--text-secondary)]">
+                    Delete both <code>engine\</code> and <code>models\</code> inside{" "}
+                    <span className="font-secret text-[var(--text-primary)] selectable">
+                      {activeLlama.root_dir}
+                    </span>{" "}
+                    ({formatBytes(activeLlama.disk_used_bytes)}). Encrypted vault data is never
+                    touched.
+                  </p>
                 </div>
+                <Button
+                  variant="danger"
+                  disabled={Boolean(activeLlama.installing) || activeLlama.disk_used_bytes === 0}
+                  onClick={() => setUninstallOpen(true)}
+                >
+                  <Trash size={15} />
+                  Clean Uninstall AI (Delete Engine &amp; Models)
+                </Button>
               </div>
             )}
 
-            {/* Step 2: Model Selection & Controls */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {catalog.map((spec) => {
-                const isSelected = localModel?.selected_model_id === spec.id;
-                const isLoaded = isSelected && Boolean(localModel?.loaded_in_memory);
-                return (
-                  <div
-                    key={spec.id}
-                    className={`rounded-[10px] bg-[var(--bg-surface)] border p-5 flex flex-col justify-between gap-4 ${
-                      isSelected
-                        ? "border-[var(--accent-primary)]"
-                        : "border-[var(--border-hairline)]"
-                    }`}
-                  >
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-                          {spec.display_name}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          {spec.recommended && <Badge tone="emerald">Recommended</Badge>}
-                          {spec.installed && (
-                            <Badge tone={isLoaded ? "emerald" : "neutral"}>
-                              {isLoaded ? "Loaded in RAM" : "Installed"}
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-                      <p className="text-[12.5px] text-[var(--text-secondary)]">
-                        {spec.description}
-                      </p>
-                      <div className="text-[11.5px] text-[var(--text-muted)] space-y-0.5">
-                        <div>
-                          Download Size: {formatBytes(spec.total_size_bytes)} · RAM When Active: ~
-                          {spec.estimated_ram_mb} MB
-                        </div>
-                        <div className="truncate">File: {spec.gguf_filename}</div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-hairline)]">
-                      {!spec.installed ? (
-                        <Button
-                          variant="primary"
-                          disabled={
-                            Boolean(localModel?.downloading) ||
-                            (diskInfo ? !diskInfo.writable : false)
-                          }
-                          onClick={() => handleDownloadModel(spec.id)}
-                        >
-                          <DownloadSimple size={15} />
-                          Download Model ({formatBytes(spec.total_size_bytes)})
-                        </Button>
-                      ) : (
-                        <>
-                          {isSelected ? (
-                            <Badge tone="emerald">
-                              <CheckCircle size={12} className="mr-1" />
-                              Active Model
-                            </Badge>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              onClick={() =>
-                                applyCustomDirectory(
-                                  customDirInput.trim() || localModel?.model_dir || "",
-                                  spec.id,
-                                )
-                              }
-                            >
-                              Set Active
-                            </Button>
-                          )}
-                          {isLoaded && (
-                            <Button size="sm" variant="secondary" onClick={handleUnloadRam}>
-                              <Cpu size={14} />
-                              Unload RAM
-                            </Button>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleDeleteModel(spec.id)}
-                          >
-                            <Trash size={14} />
-                            Delete Files
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Architecture & Privacy Guarantees */}
+            {/* Security & Hardening Guarantees */}
             <div className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 text-[12px] text-[var(--text-secondary)] space-y-1.5">
               <div className="font-semibold text-[var(--text-primary)]">
-                Pure-Rust In-Process Privacy Guarantees
+                Hardened Localhost &amp; Vault Privacy Guarantees
               </div>
               <div>
-                Completely optional — NullKey works offline with built-in deterministic heuristics
-                even without any model downloaded.
+                <code>llama-server.exe</code> binds exclusively to ephemeral <code>127.0.0.1:0</code>{" "}
+                with a 256-bit random Bearer token (passed via deleted temp file) and{" "}
+                <code>--no-webui</code>.
               </div>
               <div>
-                Runs directly inside NullKey memory — zero Ollama, zero extra background servers,
-                zero localhost ports.
+                Win32 Job Object (<code>KILL_ON_JOB_CLOSE</code>) guarantees the child process dies
+                if NullKey exits or crashes. Locking the vault (Ctrl+L) or 5-min idle unloads VRAM
+                immediately.
               </div>
               <div>
-                Locking the vault (Ctrl+L), sleep/suspend, or idle timeout immediately drops the
-                model weights from RAM.
-              </div>
-              <div>
-                Passwords, notes, backup codes, and vault DEKs are never sent to model prompts.
+                Raw passwords, notes, backup codes, and vault DEKs are never sent into AI prompts.
               </div>
             </div>
+
+            {/* Collapsible Pure-Rust Candle CPU Fallback */}
+            <details className="rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+              <summary className="cursor-pointer px-5 py-3.5 text-[13px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] select-none">
+                Legacy Fallback: Pure-Rust In-Process CPU Engine (Gemma 3 Candle)
+              </summary>
+              <div className="px-5 pb-5 pt-2 space-y-4 border-t border-[var(--border-hairline)]">
+                {localModel && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[12px] text-[var(--text-secondary)]">
+                      Active device: <strong>{localModel.active_device.toUpperCase()}</strong> ·{" "}
+                      {localModel.cuda_compiled ? "CUDA Enabled" : "CPU Build"}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant={localModel.compute_preference === "auto" ? "primary" : "secondary"}
+                        onClick={() => handleSetComputePref("auto")}
+                      >
+                        Auto
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={localModel.compute_preference === "cpu" ? "primary" : "secondary"}
+                        onClick={() => handleSetComputePref("cpu")}
+                      >
+                        Force CPU
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2 items-center">
+                  <div className="flex-1 min-w-[220px]">
+                    <TextInput
+                      value={customDirInput}
+                      onChange={(e) => setCustomDirInput(e.target.value)}
+                      placeholder="e.g. D:\NullKeyModels"
+                    />
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={Boolean(localModel?.downloading)}
+                    onClick={handleBrowseFolder}
+                  >
+                    <FolderOpen size={14} />
+                    Browse
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={
+                      Boolean(localModel?.downloading) ||
+                      !customDirInput.trim() ||
+                      customDirInput.trim() === localModel?.model_dir
+                    }
+                    onClick={() => applyCustomDirectory(customDirInput.trim())}
+                  >
+                    Apply
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={Boolean(localModel?.downloading)}
+                    onClick={handleResetDefaultDir}
+                  >
+                    Reset Default
+                  </Button>
+                </div>
+
+                {(downloadProgress || localModel?.downloading) && (
+                  <div className="rounded-[8px] bg-[var(--bg-canvas)] border border-emerald-500/30 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-3 text-[12px]">
+                      <span className="font-medium text-[var(--text-primary)]">
+                        {downloadProgress?.stage === "verifying_model" ||
+                        downloadProgress?.stage === "verifying_tokenizer"
+                          ? "Verifying SHA-256 checksum…"
+                          : "Downloading Gemma 3 GGUF…"}
+                      </span>
+                      <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                        {downloadProgress && (
+                          <span>
+                            {formatBytes(downloadProgress.downloaded_bytes)} /{" "}
+                            {formatBytes(downloadProgress.total_bytes)} ·{" "}
+                            {downloadProgress.percent.toFixed(1)}%
+                          </span>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={handleCancelDownload}>
+                          <XCircle size={13} />
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                      <div
+                        className="h-full bg-[var(--accent-primary)] transition-all duration-200"
+                        style={{ width: `${Math.min(100, downloadProgress?.percent ?? 4)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {catalog.map((spec) => {
+                    const isSelected = localModel?.selected_model_id === spec.id;
+                    const isLoaded = isSelected && Boolean(localModel?.loaded_in_memory);
+                    return (
+                      <div
+                        key={spec.id}
+                        className={`rounded-[8px] bg-[var(--bg-canvas)] border p-4 flex flex-col justify-between gap-3 ${
+                          isSelected
+                            ? "border-[var(--accent-primary)]"
+                            : "border-[var(--border-hairline)]"
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+                              {spec.display_name}
+                            </div>
+                            {spec.installed && (
+                              <Badge tone={isLoaded ? "emerald" : "neutral"}>
+                                {isLoaded ? "Loaded" : "Installed"}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="text-[11.5px] text-[var(--text-muted)]">
+                            {formatBytes(spec.total_size_bytes)} · ~{spec.estimated_ram_mb} MB RAM
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!spec.installed ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={
+                                Boolean(localModel?.downloading) ||
+                                (diskInfo ? !diskInfo.writable : false)
+                              }
+                              onClick={() => handleDownloadModel(spec.id)}
+                            >
+                              <DownloadSimple size={14} />
+                              Download
+                            </Button>
+                          ) : (
+                            <>
+                              {isSelected ? (
+                                <Badge tone="emerald">
+                                  <CheckCircle size={12} className="mr-1" />
+                                  Active
+                                </Badge>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  onClick={() =>
+                                    applyCustomDirectory(
+                                      customDirInput.trim() || localModel?.model_dir || "",
+                                      spec.id,
+                                    )
+                                  }
+                                >
+                                  Set Active
+                                </Button>
+                              )}
+                              {isLoaded && (
+                                <Button size="sm" variant="secondary" onClick={handleUnloadRam}>
+                                  Unload RAM
+                                </Button>
+                              )}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleDeleteModel(spec.id)}
+                              >
+                                <Trash size={13} />
+                                Delete
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </details>
           </div>
         )}
       </div>
+
+      <LocalAiUninstallModal
+        open={uninstallOpen}
+        busy={uninstallBusy}
+        status={activeLlama}
+        onClose={() => setUninstallOpen(false)}
+        onConfirm={() => void handleConfirmCleanUninstall()}
+      />
     </div>
   );
 };

@@ -9,6 +9,7 @@ pub mod file_locker;
 pub mod gateway_client;
 pub mod gdrive;
 pub mod importer;
+pub mod llama_engine;
 pub mod local_llm;
 pub mod phishing_guard;
 pub mod qr_utils;

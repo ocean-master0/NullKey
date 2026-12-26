@@ -16,6 +16,7 @@ use std::sync::LazyLock;
 use crate::breach_check::BreachChecker;
 use crate::error::Result;
 use crate::gateway_client::PqcGatewayClient;
+use crate::llama_engine::{LlamaEngineService, LlamaEngineStatus};
 use crate::local_llm::{LocalLlmService, LocalModelStatus, LocalPromptTurn};
 use crate::sanitize::{
     is_degenerate_ai_output, prompt_is_safe, redact_sensitive, sanitize_ai_response_preserve_lines,
@@ -60,6 +61,7 @@ pub struct AiStatus {
     pub gateway_url: Option<String>,
     pub gateway_status: String,
     pub local_model: LocalModelStatus,
+    pub llama_engine: LlamaEngineStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +121,7 @@ pub struct AiAssistant {
     ollama_model: String,
     gateway: Option<PqcGatewayClient>,
     local_llm: Arc<LocalLlmService>,
+    llama_engine: Arc<LlamaEngineService>,
     conversation: VecDeque<ChatMessage>,
     conversation_epoch: Arc<AtomicU64>,
     clear_pending: Arc<AtomicBool>,
@@ -140,6 +143,21 @@ impl AiAssistant {
         ollama_host: Option<String>,
         local_llm: Arc<LocalLlmService>,
     ) -> Self {
+        let fallback_llama = std::env::temp_dir().join("nullkey-llama");
+        Self::with_backends(
+            gateway,
+            ollama_host,
+            local_llm,
+            Arc::new(LlamaEngineService::new(fallback_llama, None)),
+        )
+    }
+
+    pub fn with_backends(
+        gateway: Option<PqcGatewayClient>,
+        ollama_host: Option<String>,
+        local_llm: Arc<LocalLlmService>,
+        llama_engine: Arc<LlamaEngineService>,
+    ) -> Self {
         let model_name =
             std::env::var("AI_MODEL").unwrap_or_else(|_| "moonshotai/kimi-k2.6".into());
         let ollama_model = std::env::var("OLLAMA_MODEL").unwrap_or_else(|_| "llama3.2".into());
@@ -153,6 +171,7 @@ impl AiAssistant {
             ollama_model,
             gateway,
             local_llm,
+            llama_engine,
             conversation: VecDeque::with_capacity(20),
             conversation_epoch: Arc::new(AtomicU64::new(0)),
             clear_pending: Arc::new(AtomicBool::new(false)),
@@ -162,6 +181,10 @@ impl AiAssistant {
 
     pub fn local_llm(&self) -> &Arc<LocalLlmService> {
         &self.local_llm
+    }
+
+    pub fn llama_engine(&self) -> &Arc<LlamaEngineService> {
+        &self.llama_engine
     }
 
     pub fn clear_handle(&self) -> AiClearHandle {
@@ -182,7 +205,10 @@ impl AiAssistant {
     }
 
     async fn has_active_backend(&self) -> bool {
-        self.gateway.is_some() || self.local_llm.is_ready().await || self.ollama_host.is_some()
+        self.gateway.is_some()
+            || self.llama_engine.is_ready().await
+            || self.local_llm.is_ready().await
+            || self.ollama_host.is_some()
     }
 
     pub async fn status(&self) -> AiStatus {
@@ -203,13 +229,32 @@ impl AiAssistant {
         };
 
         let local_model = self.local_llm.status().await;
+        let llama_engine = self.llama_engine.status().await;
 
         let (provider, available, configured, active_model) = if self.gateway.is_some() {
             (
                 "NVIDIA via Post-Quantum AI Gateway".to_string(),
-                gateway_online || local_model.installed || self.ollama_host.is_some(),
+                gateway_online
+                    || (llama_engine.engine_installed && llama_engine.selected_model_installed)
+                    || local_model.installed
+                    || self.ollama_host.is_some(),
                 true,
                 self.model_name.clone(),
+            )
+        } else if llama_engine.engine_installed && llama_engine.selected_model_installed {
+            let backend_lbl = llama_engine
+                .installed_backend
+                .map(|b| b.as_str().to_uppercase())
+                .unwrap_or_else(|| "VULKAN".into());
+            (
+                if llama_engine.running {
+                    format!("Native llama.cpp ({backend_lbl} · Active)")
+                } else {
+                    format!("Native llama.cpp ({backend_lbl} · Ready)")
+                },
+                true,
+                true,
+                llama_engine.selected_model_name.clone(),
             )
         } else if local_model.installed {
             (
@@ -234,7 +279,7 @@ impl AiAssistant {
                 "Offline Deterministic Assistant".to_string(),
                 false,
                 false,
-                "Built-in Local Heuristics (No LLM Downloaded)".to_string(),
+                "Built-in CSPRNG & Security Knowledge".to_string(),
             )
         };
 
@@ -246,6 +291,7 @@ impl AiAssistant {
             gateway_url: self.gateway.as_ref().map(|g| g.gateway_url().to_string()),
             gateway_status: gw_status,
             local_model,
+            llama_engine,
         }
     }
 
@@ -394,6 +440,8 @@ impl AiAssistant {
                 {
                     source = if self.gateway.is_some() {
                         "gateway_ai".into()
+                    } else if self.llama_engine.is_ready().await {
+                        "llama_cpp_gpu".into()
                     } else if self.local_llm.is_ready().await {
                         "local_gemma3".into()
                     } else {
@@ -673,11 +721,47 @@ impl AiAssistant {
             }
         }
 
+        if let Some(llama_reply) = self.call_llama_engine(operation, payload).await {
+            return Some(llama_reply);
+        }
+
         if let Some(local_reply) = self.call_local_llm(operation, payload).await {
             return Some(local_reply);
         }
 
         self.call_ollama(operation, payload).await
+    }
+
+    async fn call_llama_engine(&self, operation: &str, payload: &Value) -> Option<String> {
+        if !self.llama_engine.is_ready().await {
+            return None;
+        }
+        let prompt = build_local_operation_prompt(operation, payload)?;
+        let history: Vec<(String, String)> = if operation == "chat" {
+            self.conversation
+                .iter()
+                .map(|m| (m.role.clone(), m.content.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let max_tokens = if operation == "rewrite_note" {
+            480
+        } else {
+            340
+        };
+        match self
+            .llama_engine
+            .generate_chat(NULLKEY_SYSTEM_PROMPT, &history, &prompt, max_tokens)
+            .await
+        {
+            Ok(reply) if !reply.is_empty() => Some(reply),
+            Ok(_) => None,
+            Err(err) => {
+                tracing::warn!(error = %err, "llama.cpp GPU engine failed; trying fallback");
+                None
+            }
+        }
     }
 
     async fn call_local_llm(&self, operation: &str, payload: &Value) -> Option<String> {
