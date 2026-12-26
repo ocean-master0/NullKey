@@ -349,11 +349,13 @@ pub async fn ai_local_download_model(
                     .unwrap_or(&p_low)
                     .trim_end_matches('\\');
                 if !p_clean.is_empty()
-                    && (c_clean == p_clean || c_clean.starts_with(&format!(r"{p_clean}\")))
+                    && (c_clean == p_clean
+                        || c_clean.starts_with(&format!(r"{p_clean}\"))
+                        || p_clean.starts_with(&format!(r"{c_clean}\")))
                 {
                     return Err(crate::error::IpcError::new(
                         "AI_UNAVAILABLE",
-                        "Cannot store AI models inside the NullKey vault directory.",
+                        "Cannot store AI models inside or above the NullKey vault data folder.",
                     ));
                 }
             }
@@ -510,11 +512,17 @@ pub async fn ai_local_set_compute_pref(
 
 // ---------- Native llama.cpp GPU Engine IPC (`Spec 35`) ----------
 
+/// Protects all sensitive vault subtrees (both children and any parent directory including
+/// `root_dir` / `base_dir` itself) while allowing NullKey's dedicated sibling AI folders
+/// (`<root_dir>\llama_ai` and `<root_dir>\models`).
 fn protected_vault_dirs(st: &AppState) -> Vec<PathBuf> {
     vec![
-        st.root_dir.clone(),
-        st.config.paths.base_dir.clone(),
         st.config.paths.data_dir.clone(),
+        st.config.paths.export_dir.clone(),
+        st.config.paths.log_dir.clone(),
+        st.config.paths.backups_dir(),
+        st.config.paths.files_dir(),
+        st.root_dir.join("profiles"),
     ]
 }
 

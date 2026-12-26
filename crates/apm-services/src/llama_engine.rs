@@ -1772,4 +1772,30 @@ mod tests {
                 .is_file()
         );
     }
+
+    #[test]
+    fn forbidden_root_allows_default_llama_ai_but_blocks_vault_subtrees_and_parents() {
+        let root = TempDir::new().unwrap();
+        let vault_root = root.path().join("NullKey");
+        let data_dir = vault_root.join("data");
+        let backups_dir = vault_root.join("backups");
+        let profiles_dir = vault_root.join("profiles");
+        let protected = vec![data_dir.clone(), backups_dir, profiles_dir];
+
+        let default_ai = LlamaEngineService::default_root_dir(&vault_root);
+        assert!(!is_forbidden_root_dir(&default_ai, &protected));
+        assert!(!is_forbidden_root_dir(
+            &vault_root.join("models"),
+            &protected
+        ));
+
+        // Vault root itself, parents, data/, and data/llama_ai must ALL be blocked.
+        assert!(is_forbidden_root_dir(&vault_root, &protected));
+        assert!(is_forbidden_root_dir(root.path(), &protected));
+        assert!(is_forbidden_root_dir(&data_dir, &protected));
+        assert!(is_forbidden_root_dir(
+            &data_dir.join("llama_ai"),
+            &protected
+        ));
+    }
 }
