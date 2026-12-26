@@ -21,6 +21,17 @@ impl Default for ReplayCache {
 }
 
 impl ReplayCache {
+    pub fn is_fresh_unused(&self, nonce: &str, timestamp: i64) -> bool {
+        let now = Self::unix_now() as i64;
+        if nonce.is_empty()
+            || timestamp > now + 30
+            || now.saturating_sub(timestamp) > self.max_age_secs as i64
+        {
+            return false;
+        }
+        !self.seen.contains_key(nonce)
+    }
+
     pub fn new(max_age_secs: u64, max_entries: usize) -> Self {
         Self {
             seen: HashMap::new(),
@@ -54,10 +65,9 @@ impl ReplayCache {
             return false;
         }
 
-        while self.order.len() >= self.max_entries {
-            if let Some((old_nonce, _)) = self.order.pop_front() {
-                self.seen.remove(&old_nonce);
-            }
+        // Fail closed when unexpired replay cache is full rather than evicting valid nonces (`P2-26`).
+        if self.order.len() >= self.max_entries {
+            return false;
         }
 
         self.seen.insert(nonce.to_string(), now_u);

@@ -232,6 +232,9 @@ pub struct SafeHeader {
     pub mldsa65_vk_b64: Option<String>,
     #[serde(default)]
     pub ed25519_vk_b64: Option<String>,
+    /// When `true`, password slot AEAD AAD binds `mode`, `kdf_params_json`, and PQ slot hashes (`P1-01`).
+    #[serde(default)]
+    pub pwd_slot_binds_mode: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -456,6 +459,31 @@ fn header_pwd_aad(safe_id: &str) -> String {
     format!("nksafe:v1:pwd_smk:{safe_id}")
 }
 
+fn header_pwd_aad_v2(
+    safe_id: &str,
+    mode: SafeProtectionMode,
+    kdf_params_json: &str,
+    wrapped_smk_pq_b64: Option<&str>,
+    mldsa65_vk_b64: Option<&str>,
+    ed25519_vk_b64: Option<&str>,
+) -> String {
+    let mode_str = match mode {
+        SafeProtectionMode::PortablePassword => "portable_password",
+        SafeProtectionMode::DualLock => "dual_lock",
+        SafeProtectionMode::VaultBound => "vault_bound",
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(kdf_params_json.as_bytes());
+    hasher.update([0]);
+    hasher.update(wrapped_smk_pq_b64.unwrap_or("").as_bytes());
+    hasher.update([0]);
+    hasher.update(mldsa65_vk_b64.unwrap_or("").as_bytes());
+    hasher.update([0]);
+    hasher.update(ed25519_vk_b64.unwrap_or("").as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    format!("nksafe:v2:pwd_smk:{safe_id}:{mode_str}:{digest}")
+}
+
 pub fn read_safe_header(root_dir: &Path) -> Result<SafeHeader> {
     let hdr_path = root_dir.join(SAFE_HEADER_FILE);
     let raw = fs::read_to_string(&hdr_path).map_err(|e| {
@@ -656,7 +684,8 @@ pub fn create_safe(
         kdf_params.t_cost,
         kdf_params.p_cost,
     )?;
-    let wrapped_pwd = xchacha_encrypt(&pwd_kek, &*smk, header_pwd_aad(&safe_id).as_bytes())?;
+    let kdf_params_json =
+        serde_json::to_string(&kdf_params).map_err(|e| ServiceError::Export(e.to_string()))?;
 
     let (wrapped_pq, mldsa_vk, ed_vk, signer_clone) = match (mode, vault_kem, vault_signer) {
         (SafeProtectionMode::PortablePassword, _, _) => (None, None, None, None),
@@ -679,6 +708,16 @@ pub fn create_safe(
         _ => unreachable!("checked above"),
     };
 
+    let pwd_aad = header_pwd_aad_v2(
+        &safe_id,
+        mode,
+        &kdf_params_json,
+        wrapped_pq.as_deref(),
+        mldsa_vk.as_deref(),
+        ed_vk.as_deref(),
+    );
+    let wrapped_pwd = xchacha_encrypt(&pwd_kek, &*smk, pwd_aad.as_bytes())?;
+
     let now = unix_now();
     let header = SafeHeader {
         format_version: SAFE_FORMAT_VERSION,
@@ -687,12 +726,12 @@ pub fn create_safe(
         mode,
         pad_small_files,
         created_at_unix: now,
-        kdf_params_json: serde_json::to_string(&kdf_params)
-            .map_err(|e| ServiceError::Export(e.to_string()))?,
+        kdf_params_json,
         wrapped_smk_password_b64: STANDARD.encode(wrapped_pwd),
         wrapped_smk_pq_b64: wrapped_pq,
         mldsa65_vk_b64: mldsa_vk,
         ed25519_vk_b64: ed_vk,
+        pwd_slot_binds_mode: true,
     };
 
     let hdr_bytes =
@@ -750,15 +789,34 @@ pub fn unlock_safe(
         kdf_params.p_cost,
     )?;
 
+    // Block downgrade tampering on both legacy v1 and v2 headers (`P1-01`).
+    if hdr.mode == SafeProtectionMode::PortablePassword
+        && (hdr.wrapped_smk_pq_b64.is_some()
+            || hdr.mldsa65_vk_b64.is_some()
+            || hdr.ed25519_vk_b64.is_some())
+    {
+        return Err(ServiceError::Export(
+            "Safe mode downgrade tampering detected (PQ keys present in portable mode).".into(),
+        ));
+    }
+
     let wrapped_pwd = STANDARD
         .decode(&hdr.wrapped_smk_password_b64)
         .map_err(|_| ServiceError::Export("Corrupt password key slot in Safe header.".into()))?;
-    let smk_vec = xchacha_decrypt(
-        &pwd_kek,
-        &wrapped_pwd,
-        header_pwd_aad(&hdr.safe_id).as_bytes(),
-    )
-    .map_err(|_| ServiceError::Export("Incorrect Safe password.".into()))?;
+    let pwd_aad = if hdr.pwd_slot_binds_mode {
+        header_pwd_aad_v2(
+            &hdr.safe_id,
+            hdr.mode,
+            &hdr.kdf_params_json,
+            hdr.wrapped_smk_pq_b64.as_deref(),
+            hdr.mldsa65_vk_b64.as_deref(),
+            hdr.ed25519_vk_b64.as_deref(),
+        )
+    } else {
+        header_pwd_aad(&hdr.safe_id)
+    };
+    let smk_vec = xchacha_decrypt(&pwd_kek, &wrapped_pwd, pwd_aad.as_bytes())
+        .map_err(|_| ServiceError::Export("Incorrect Safe password or header tampered.".into()))?;
     let smk_arr: [u8; 32] = smk_vec
         .as_slice()
         .try_into()
@@ -2268,23 +2326,34 @@ pub struct PreviewTokenMeta {
 
 #[derive(Clone, Default)]
 pub struct PreviewTokenManager {
-    tokens: Arc<Mutex<HashMap<String, PreviewTokenMeta>>>,
+    tokens: Arc<Mutex<HashMap<String, (PreviewTokenMeta, i64)>>>,
 }
+
+const PREVIEW_TOKEN_TTL_SECS: i64 = 600;
 
 impl PreviewTokenManager {
     pub fn issue(&self, meta: PreviewTokenMeta) -> Result<String> {
         let bytes = random_bytes::<32>()?;
         let token = hex::encode(bytes);
+        let now = unix_now();
         let mut guard = self
             .tokens
             .lock()
             .map_err(|_| ServiceError::Export("preview token mutex poisoned".into()))?;
-        guard.insert(token.clone(), meta);
+        guard.retain(|_, (_, exp)| *exp > now);
+        guard.insert(token.clone(), (meta, now + PREVIEW_TOKEN_TTL_SECS));
         Ok(token)
     }
 
     pub fn lookup(&self, token: &str) -> Option<PreviewTokenMeta> {
-        self.tokens.lock().ok()?.get(token).cloned()
+        let now = unix_now();
+        let mut guard = self.tokens.lock().ok()?;
+        let (meta, exp) = guard.get(token)?;
+        if *exp <= now {
+            guard.remove(token);
+            return None;
+        }
+        Some(meta.clone())
     }
 
     pub fn revoke_token(&self, token: &str) {
@@ -2295,7 +2364,7 @@ impl PreviewTokenManager {
 
     pub fn revoke_safe(&self, safe_id: &str) {
         if let Ok(mut guard) = self.tokens.lock() {
-            guard.retain(|_, v| v.safe_id != safe_id);
+            guard.retain(|_, (v, _)| v.safe_id != safe_id);
         }
     }
 

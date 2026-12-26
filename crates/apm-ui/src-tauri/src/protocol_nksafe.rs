@@ -54,8 +54,11 @@ pub fn handle_nksafe_request(
         let Ok(guard) = shared.try_read() else {
             return error_response(StatusCode::SERVICE_UNAVAILABLE, "Vault busy");
         };
-        if guard.session.is_none() {
-            return error_response(StatusCode::FORBIDDEN, "Vault locked");
+        if guard.require_session().is_err() {
+            return error_response(
+                StatusCode::FORBIDDEN,
+                "Vault locked or verification required",
+            );
         }
         let Some(meta) = guard.safe_preview_tokens.lookup(token) else {
             return error_response(StatusCode::FORBIDDEN, "Preview session expired or revoked");
@@ -113,6 +116,11 @@ pub fn handle_nksafe_request(
         }
     };
 
+    let ct_lower = token_meta.content_type.to_ascii_lowercase();
+    let is_active_doc = ct_lower.starts_with("text/html")
+        || ct_lower.starts_with("application/xhtml")
+        || ct_lower.contains("svg");
+
     let mut builder = Response::builder()
         .status(if is_partial {
             StatusCode::PARTIAL_CONTENT
@@ -122,7 +130,18 @@ pub fn handle_nksafe_request(
         .header(header::CONTENT_TYPE, token_meta.content_type)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, data.len().to_string())
-        .header(header::CONTENT_DISPOSITION, "inline")
+        .header(
+            header::CONTENT_DISPOSITION,
+            if is_active_doc {
+                "attachment"
+            } else {
+                "inline"
+            },
+        )
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+        )
         .header(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate")
         .header(header::PRAGMA, "no-cache")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");

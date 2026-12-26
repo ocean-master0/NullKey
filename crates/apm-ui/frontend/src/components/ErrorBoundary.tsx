@@ -87,19 +87,26 @@ export class ErrorBoundary extends React.Component<
   }
 
   private handleCopy = () => {
+    const scrub = (s: string) =>
+      s
+        .replace(/(password|secret|token|api_key|otp|authorization|bearer)["'\s:=]+[^\s,"';&}]+/gi, "$1=[REDACTED]")
+        .replace(/NKSH1:[^\s]+/gi, "NKSH1:[REDACTED]");
     const payload = [
       "NullKey Crash Report",
       this.state.reportId ? `Report ID: ${this.state.reportId}` : "",
-      `Error: ${this.state.message}`,
+      `Error: ${scrub(this.state.message)}`,
       "",
-      this.state.stack,
+      scrub(this.state.stack),
     ]
       .filter(Boolean)
       .join("\n");
-    void navigator.clipboard?.writeText(payload).then(() => {
-      this.setState({ copied: true });
-      setTimeout(() => this.setState({ copied: false }), 2000);
-    });
+    void navigator.clipboard
+      ?.writeText(payload)
+      .then(() => {
+        this.setState({ copied: true });
+        setTimeout(() => this.setState({ copied: false }), 2000);
+      })
+      .catch(() => {});
   };
 
   render(): React.ReactNode {

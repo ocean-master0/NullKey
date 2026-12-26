@@ -67,6 +67,16 @@ pub async fn updater_check(app: AppHandle) -> IpcResult<UpdateCheckResult> {
 /// locks and wipes all in-memory vault secrets, and runs the in-place Windows NSIS installer.
 #[tauri::command]
 pub async fn updater_install(app: AppHandle, state: State<'_, ManagedState>) -> IpcResult<()> {
+    {
+        let st = state.0.read().await;
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(IpcError::new(
+                "UPDATER_BLOCKED",
+                "Updates cannot be installed in Duress Mode.",
+            ));
+        }
+    }
     let updater = app
         .updater()
         .map_err(|e| IpcError::new("UPDATER_INIT", format!("Updater unavailable: {e}")))?;

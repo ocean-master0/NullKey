@@ -163,8 +163,15 @@ export const App: React.FC = () => {
     register(
       subscribeEvent<ProfilesListResponse>("profile-switched", (next) => {
         setProfiles(next);
+        setSelectedPasswordId(null);
+        setSelectedNoteId(null);
         setPrefillPassword(null);
         setShareInfo(null);
+        setPaletteOpen(false);
+        setClipboardState(null);
+        setAuditBanner(null);
+        setMigrationBanner(null);
+        setStepUpEvent(null);
         setSshConfirmQueue([]);
         setAppError(null);
         refreshAuth().catch(() => {});

@@ -56,13 +56,14 @@ impl NvidiaConfig {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
+        let api_url = std::env::var("NVIDIA_API_URL")
+            .unwrap_or_else(|_| "https://integrate.api.nvidia.com/v1/chat/completions".into());
         Self {
             api_key: std::env::var("NVIDIA_API_KEY")
                 .unwrap_or_default()
                 .trim()
                 .to_string(),
-            api_url: std::env::var("NVIDIA_API_URL")
-                .unwrap_or_else(|_| "https://integrate.api.nvidia.com/v1/chat/completions".into()),
+            api_url,
             model: std::env::var("NVIDIA_MODEL").unwrap_or_else(|_| "moonshotai/kimi-k2.6".into()),
             max_tokens: std::env::var("NVIDIA_MAX_TOKENS")
                 .ok()
@@ -89,7 +90,7 @@ impl NvidiaConfig {
                 std::env::var("NVIDIA_READ_TIMEOUT")
                     .ok()
                     .and_then(|v| v.parse().ok())
-                    .unwrap_or(600),
+                    .unwrap_or(120),
             ),
         }
     }
@@ -275,6 +276,41 @@ impl NvidiaClient {
                     "application/json"
                 };
 
+                let api_url_ok = {
+                    let raw = self.config.api_url.trim();
+                    if raw.starts_with("https://") {
+                        raw.len() > "https://".len()
+                    } else if let Some(rest) = raw.strip_prefix("http://") {
+                        let host_port = rest.split('/').next().unwrap_or("");
+                        let host = if let Some(b) = host_port.strip_prefix('[') {
+                            b.split(']').next().unwrap_or("")
+                        } else {
+                            host_port.split(':').next().unwrap_or("")
+                        };
+                        matches!(
+                            host.to_ascii_lowercase().as_str(),
+                            "127.0.0.1" | "localhost" | "::1"
+                        )
+                    } else {
+                        false
+                    }
+                };
+                if !api_url_ok {
+                    tracing::error!("Blocked non-HTTPS non-loopback NVIDIA_API_URL");
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs();
+                    return Some(AiOperationResponse {
+                        operation: operation.to_string(),
+                        result: "Gateway upstream endpoint blocked by HTTPS policy.".into(),
+                        timestamp: ts,
+                        model: self.config.model.clone(),
+                        fallback: Some(true),
+                        reason: Some("insecure_upstream_url".into()),
+                    });
+                }
+
                 let res = self
                     .http
                     .post(&self.config.api_url)
@@ -304,7 +340,23 @@ impl NvidiaClient {
                     break;
                 }
 
-                let text_body = match resp.text().await {
+                const MAX_UPSTREAM_BODY_BYTES: usize = 4 * 1024 * 1024;
+                let mut raw_bytes = Vec::new();
+                let mut resp = resp;
+                let mut read_ok = true;
+                while let Ok(Some(chunk)) = resp.chunk().await {
+                    if raw_bytes.len().saturating_add(chunk.len()) > MAX_UPSTREAM_BODY_BYTES {
+                        tracing::error!("NVIDIA NIM response exceeded 4 MiB safety cap");
+                        read_ok = false;
+                        break;
+                    }
+                    raw_bytes.extend_from_slice(&chunk);
+                }
+                if !read_ok {
+                    stream = false;
+                    continue;
+                }
+                let text_body = match String::from_utf8(raw_bytes) {
                     Ok(t) => t,
                     Err(_) => {
                         stream = false;

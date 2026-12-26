@@ -270,8 +270,29 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             let pub_path = out_dir.join("pq_public.json");
             let sec_path = out_dir.join("pq_secret.enc");
             std::fs::write(&pub_path, serde_json::to_string_pretty(&pub_json)?)?;
-            std::fs::write(&sec_path, sealed_secret)?;
-            let _ = restrict_file_to_owner(&sec_path);
+            let sec_tmp = out_dir.join(format!(
+                ".pq_secret.{}.tmp",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode(apm_crypto::memlock::random_bytes::<16>()?)
+            ));
+            {
+                use std::io::Write;
+                let mut opts = std::fs::OpenOptions::new();
+                opts.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                let mut f = opts.open(&sec_tmp)?;
+                f.write_all(&sealed_secret)?;
+                f.sync_all()?;
+            }
+            if !restrict_file_to_owner(&sec_tmp) {
+                let _ = std::fs::remove_file(&sec_tmp);
+                return Err("Failed restricting ACL on PQ secret keystore staging file.".into());
+            }
+            apm_core::fs_security::replace_file_safely(&sec_tmp, &sec_path)?;
             println!(
                 "Generated Hybrid PQ identity: public={} secret={}",
                 pub_path.display(),
@@ -352,10 +373,35 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
 
             match out {
                 Some(dest) => {
-                    let staging = dest.with_extension("nkout.tmp");
-                    std::fs::write(&staging, plaintext.as_bytes())?;
-                    let _ = restrict_file_to_owner(&staging);
-                    apm_core::fs_security::replace_file_safely(&staging, &dest)?;
+                    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+                    let staging = parent.join(format!(
+                        ".nkout.{}.tmp",
+                        base64::engine::general_purpose::URL_SAFE_NO_PAD
+                            .encode(apm_crypto::memlock::random_bytes::<16>()?)
+                    ));
+                    {
+                        use std::io::Write;
+                        let mut opts = std::fs::OpenOptions::new();
+                        opts.write(true).create_new(true);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::OpenOptionsExt;
+                            opts.mode(0o600);
+                        }
+                        let mut f = opts.open(&staging)?;
+                        f.write_all(plaintext.as_bytes())?;
+                        f.sync_all()?;
+                    }
+                    if !restrict_file_to_owner(&staging) {
+                        let _ = std::fs::remove_file(&staging);
+                        return Err(
+                            "Failed restricting ACL on decrypted export staging file.".into()
+                        );
+                    }
+                    if let Err(e) = apm_core::fs_security::replace_file_safely(&staging, &dest) {
+                        let _ = std::fs::remove_file(&staging);
+                        return Err(Box::new(e));
+                    }
                     println!("Decrypted file written to {}", dest.display());
                 }
                 None => println!("{}", *plaintext),

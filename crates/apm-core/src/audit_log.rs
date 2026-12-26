@@ -471,8 +471,9 @@ pub fn seal_pending_and_verify(
                     0
                 }
             } else {
-                // Legacy unauthenticated ack_seq cannot suppress alerts (`BUG-035`).
-                v
+                // Legacy unauthenticated ack_seq cannot suppress alerts (`BUG-035` / `P1-02`).
+                ack_tampered = true;
+                0
             }
         }
         _ => 0,
@@ -696,7 +697,7 @@ mod tests {
         assert_eq!(events.len(), 3);
         assert!(events.iter().all(|e| e.sealed));
 
-        acknowledge_audit_alerts(&db, report.last_seq).unwrap();
+        acknowledge_audit_alerts_sealed(&db, &dek, report.last_seq).unwrap();
         let report_acked = seal_pending_and_verify(&db, &dek).unwrap();
         assert_eq!(report_acked.unseen_alert_count, 0);
 

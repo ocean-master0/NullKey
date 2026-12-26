@@ -468,7 +468,7 @@ async fn wave4_drive_filename_ai_candidate_filter_and_sanitize_regression() {
     );
     assert!(!redacted_sym.contains("MyS3cr3t!P@ss123"));
 
-    // 3. AI password candidate filter rejects conversational prose (`BUG-057`).
+    // 3. Password suggestions always use OS CSPRNG — never trust LLM-invented strings (`BUG-057` / v2.2 router).
     async fn mock_ollama_suggest() -> Json<Value> {
         Json(json!({
             "message": {
@@ -488,8 +488,14 @@ async fn wave4_drive_filename_ai_candidate_filter_and_sanitize_regression() {
         .suggest_secure_password("GitHub developer account", 20)
         .await
         .unwrap();
+    assert!(!suggestions.is_empty());
     assert!(
         suggestions
+            .iter()
+            .all(|s| s.source.starts_with("local_csprng") && s.strength >= 70)
+    );
+    assert!(
+        !suggestions
             .iter()
             .any(|s| s.password == "V4lid!Str0ng#Pass99")
     );

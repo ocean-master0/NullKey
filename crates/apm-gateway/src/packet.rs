@@ -193,7 +193,8 @@ fn process_v3_packet(
         return Err(GatewayError::Unauthorized("HMAC-SHA3-256 mismatch".into()));
     }
 
-    if !replay_cache.verify_and_record(&pkt.nonce, pkt.timestamp) {
+    // Check freshness & duplicate before expensive ML-KEM decapsulation without burning the nonce (`P1-15`).
+    if !replay_cache.is_fresh_unused(&pkt.nonce, pkt.timestamp) {
         return Err(GatewayError::Unauthorized(
             "expired timestamp or replay nonce detected".into(),
         ));
@@ -248,6 +249,13 @@ fn process_v3_packet(
     let payload: DecryptedRequest = serde_json::from_slice(&plaintext)
         .map_err(|e| GatewayError::BadRequest(format!("invalid decrypted JSON payload: {e}")))?;
 
+    // Record nonce only after full KEM + AEAD + SHA3-256 verification succeeds (`P1-15`).
+    if !replay_cache.verify_and_record(&pkt.nonce, pkt.timestamp) {
+        return Err(GatewayError::Unauthorized(
+            "expired timestamp or replay nonce detected".into(),
+        ));
+    }
+
     Ok(ProcessedRequest {
         request_id: pkt.request_id,
         device_id: pkt.device_id,
@@ -279,7 +287,8 @@ fn process_v2_packet(
         ));
     }
 
-    if !replay_cache.verify_and_record(&pkt.nonce, pkt.timestamp) {
+    // Check freshness & duplicate before expensive ML-KEM decapsulation without burning the nonce (`P1-15`).
+    if !replay_cache.is_fresh_unused(&pkt.nonce, pkt.timestamp) {
         return Err(GatewayError::Unauthorized(
             "expired timestamp or replay nonce detected".into(),
         ));

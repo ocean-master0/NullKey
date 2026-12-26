@@ -173,6 +173,11 @@ export const AiWorkspace: React.FC = () => {
   const [engineProgress, setEngineProgress] = useState<EngineProgress | null>(null);
   const [uninstallOpen, setUninstallOpen] = useState(false);
   const [uninstallBusy, setUninstallBusy] = useState(false);
+  const [llamaActionBusy, setLlamaActionBusy] = useState(false);
+  const refreshSeqRef = useRef(0);
+  const customDirDirtyRef = useRef(false);
+  const llamaDirDirtyRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const [messages, setMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
   const [chatInput, setChatInput] = useState("");
@@ -199,17 +204,23 @@ export const AiWorkspace: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const refreshAiState = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     try {
       const [st, cat, llStatus] = await Promise.all([
         callIpc<AiStatusView>("ai_status"),
         callIpc<LocalModelSpecView[]>("ai_local_catalog"),
         callIpc<LlamaEngineStatus>("ai_engine_status"),
       ]);
+      if (!mountedRef.current || seq !== refreshSeqRef.current) return;
       setStatus(st);
       setCatalog(cat);
-      setCustomDirInput(st.local_model.model_dir);
+      if (!customDirDirtyRef.current) {
+        setCustomDirInput(st.local_model.model_dir);
+      }
       setLlamaStatus(llStatus);
-      setLlamaDirInput(llStatus.root_dir);
+      if (!llamaDirDirtyRef.current) {
+        setLlamaDirInput(llStatus.root_dir);
+      }
       setLlamaBackendChoice(llStatus.backend_preference);
       const [disk, llDisk, llCat] = await Promise.all([
         callIpc<LocalDiskSpaceInfo>("ai_local_disk_space", {
@@ -222,15 +233,17 @@ export const AiWorkspace: React.FC = () => {
           rootDir: llStatus.root_dir,
         }),
       ]);
+      if (!mountedRef.current || seq !== refreshSeqRef.current) return;
       setDiskInfo(disk);
       setLlamaDiskInfo(llDisk);
       setLlamaCatalog(llCat);
     } catch {
-      // Ignore background refresh error
+      // Keep previous valid snapshot on transient background refresh error
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     refreshAiState();
 
     let active = true;
@@ -310,6 +323,7 @@ export const AiWorkspace: React.FC = () => {
 
     return () => {
       active = false;
+      mountedRef.current = false;
       unlistenProgress?.();
       unlistenEngineProgress?.();
       unlistenStatus?.();
@@ -376,6 +390,7 @@ export const AiWorkspace: React.FC = () => {
         modelDir: dirPath,
         modelId: modelId ?? null,
       });
+      customDirDirtyRef.current = false;
       setCustomDirInput(next.model_dir);
       setModelNotice(`Model storage folder set to: ${next.model_dir}`);
       await refreshAiState();
@@ -408,6 +423,7 @@ export const AiWorkspace: React.FC = () => {
       const next = await callIpc<LocalModelStatus>("ai_local_reset_default_dir", {
         modelId: null,
       });
+      customDirDirtyRef.current = false;
       setCustomDirInput(next.model_dir);
       setModelNotice(`Reset storage folder to default: ${next.model_dir}`);
       await refreshAiState();
@@ -497,6 +513,7 @@ export const AiWorkspace: React.FC = () => {
         modelId: opts.modelId ?? null,
       });
       setLlamaStatus(next);
+      llamaDirDirtyRef.current = false;
       setLlamaDirInput(next.root_dir);
       setLlamaBackendChoice(next.backend_preference);
       if (opts.rootDir) {
@@ -508,6 +525,9 @@ export const AiWorkspace: React.FC = () => {
       }
       await refreshAiState();
     } catch (err) {
+      if (llamaStatus) {
+        setLlamaBackendChoice(llamaStatus.backend_preference);
+      }
       setError(parseIpcError(err).message);
     }
   };
@@ -530,6 +550,8 @@ export const AiWorkspace: React.FC = () => {
   };
 
   const handleInstallEngine = async () => {
+    if (llamaActionBusy) return;
+    setLlamaActionBusy(true);
     setError(null);
     setModelNotice(null);
     try {
@@ -537,13 +559,18 @@ export const AiWorkspace: React.FC = () => {
         backend: llamaBackendChoice,
         targetDir: llamaDirInput.trim() || llamaStatus?.root_dir || null,
       });
+      llamaDirDirtyRef.current = false;
       await refreshAiState();
     } catch (err) {
       setError(parseIpcError(err).message);
+    } finally {
+      setLlamaActionBusy(false);
     }
   };
 
   const handleDownloadLlamaModel = async (modelId: string) => {
+    if (llamaActionBusy) return;
+    setLlamaActionBusy(true);
     setError(null);
     setModelNotice(null);
     try {
@@ -551,9 +578,12 @@ export const AiWorkspace: React.FC = () => {
         modelId,
         targetDir: llamaDirInput.trim() || llamaStatus?.root_dir || null,
       });
+      llamaDirDirtyRef.current = false;
       await refreshAiState();
     } catch (err) {
       setError(parseIpcError(err).message);
+    } finally {
+      setLlamaActionBusy(false);
     }
   };
 
@@ -1236,7 +1266,10 @@ export const AiWorkspace: React.FC = () => {
                 <div className="flex-1 min-w-[260px]">
                   <TextInput
                     value={llamaDirInput}
-                    onChange={(e) => setLlamaDirInput(e.target.value)}
+                    onChange={(e) => {
+                      llamaDirDirtyRef.current = true;
+                      setLlamaDirInput(e.target.value);
+                    }}
                     placeholder="e.g. D:\NullKeyAI or C:\Users\...\NullKeyAI"
                   />
                 </div>
@@ -1340,6 +1373,7 @@ export const AiWorkspace: React.FC = () => {
                 <Button
                   variant="primary"
                   disabled={
+                    llamaActionBusy ||
                     Boolean(activeLlama?.installing) ||
                     (llamaDiskInfo ? !llamaDiskInfo.writable : false)
                   }
@@ -1416,6 +1450,7 @@ export const AiWorkspace: React.FC = () => {
                           <Button
                             variant="primary"
                             disabled={
+                              llamaActionBusy ||
                               Boolean(activeLlama?.installing) ||
                               (llamaDiskInfo ? !llamaDiskInfo.writable : false)
                             }
@@ -1546,7 +1581,10 @@ export const AiWorkspace: React.FC = () => {
                   <div className="flex-1 min-w-[220px]">
                     <TextInput
                       value={customDirInput}
-                      onChange={(e) => setCustomDirInput(e.target.value)}
+                      onChange={(e) => {
+                        customDirDirtyRef.current = true;
+                        setCustomDirInput(e.target.value);
+                      }}
                       placeholder="e.g. D:\NullKeyModels"
                     />
                   </div>

@@ -247,9 +247,9 @@ pub fn redact_sensitive(text: &str) -> String {
                 u8::from(has_upper) + u8::from(has_lower) + u8::from(has_digit) + u8::from(has_sym);
             let is_long_token = m.len() >= 16 && (classes >= 2 || !has_lower);
             let is_complex_pwd = m.len() >= 12 && classes >= 3;
-            if is_long_token || is_complex_pwd {
-                let prefix: String = m.chars().take(4).collect();
-                format!("{prefix}…[redacted]")
+            let is_shamir = m.starts_with("NKSH1:");
+            if is_shamir || is_long_token || is_complex_pwd {
+                "[redacted]".to_string()
             } else {
                 m.to_string()
             }

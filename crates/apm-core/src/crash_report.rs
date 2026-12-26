@@ -41,13 +41,26 @@ pub fn sanitize_crash_text(raw: &str, max_bytes: usize) -> String {
     let mut text = raw.to_owned();
     for key in [
         "password=",
+        "\"password\":",
         "master_password=",
+        "\"master_password\":",
         "secret=",
+        "\"secret\":",
+        "client_secret=",
+        "\"client_secret\":",
         "token=",
+        "\"token\":",
+        "refresh_token=",
+        "\"refresh_token\":",
+        "access_token=",
+        "\"access_token\":",
         "api_key=",
+        "\"api_key\":",
         "otp=",
+        "\"otp\":",
         "authorization:",
         "bearer ",
+        "nksh1:",
     ] {
         let mut search_from = 0usize;
         while search_from < text.len() {
@@ -55,9 +68,22 @@ pub fn sanitize_crash_text(raw: &str, max_bytes: usize) -> String {
             let Some(rel) = lower[search_from..].find(key) else {
                 break;
             };
-            let start = search_from + rel + key.len();
+            let mut start = search_from + rel + key.len();
+            while start < text.len()
+                && matches!(text.as_bytes()[start], b' ' | b'\t' | b'"' | b'\'')
+            {
+                start += 1;
+            }
             let end = lower[start..]
-                .find(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == '"' || c == '\'')
+                .find(|c: char| {
+                    c.is_whitespace()
+                        || c == ','
+                        || c == ';'
+                        || c == '"'
+                        || c == '\''
+                        || c == '&'
+                        || c == '}'
+                })
                 .map_or(text.len(), |off| start + off);
             if end > start && &text[start..end] != REDACTED {
                 text.replace_range(start..end, REDACTED);

@@ -428,10 +428,10 @@ pub async fn launcher_auto_type(
 
     hide_quick_launcher(&state.0, &app).await;
 
-    // Re-check lock_epoch before executing SendInput so a concurrent lock aborts Auto-Type (`BUG-012`).
+    // Re-check lock_epoch and behavioral step-up before executing SendInput (`BUG-012` / `P2-15`).
     {
         let st = state.0.read().await;
-        if st.session.is_none() || st.lock_epoch != start_epoch {
+        if st.require_session().is_err() || st.lock_epoch != start_epoch {
             return Err(IpcError::vault_locked());
         }
     }

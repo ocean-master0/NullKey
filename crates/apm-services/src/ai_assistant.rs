@@ -333,10 +333,17 @@ impl AiAssistant {
             return Ok(Some(refusal.to_string()));
         }
 
-        let history: Vec<ChatMessage> = self.conversation.iter().cloned().collect();
+        let redacted_history: Vec<ChatMessage> = self
+            .conversation
+            .iter()
+            .map(|m| ChatMessage {
+                role: m.role.clone(),
+                content: redact_sensitive(&m.content),
+            })
+            .collect();
         let payload = json!({
-            "message": trimmed,
-            "history": history,
+            "message": redact_sensitive(trimmed),
+            "history": redacted_history,
         });
 
         let raw_opt = self.call_backend("chat", &payload).await;

@@ -44,9 +44,7 @@ pub async fn twofa_begin_enroll(
 ) -> IpcResult<TotpEnrollView> {
     let mut st = state.0.write().await;
     st.touch_activity();
-    if st.session.is_none() {
-        return Err(IpcError::vault_locked());
-    }
+    let _ = st.require_session()?;
     let enroll = st.twofa.begin_enrollment(&username)?;
     let qr_data_url = format!("data:image/png;base64,{}", STANDARD.encode(&enroll.qr_png));
     Ok(TotpEnrollView {

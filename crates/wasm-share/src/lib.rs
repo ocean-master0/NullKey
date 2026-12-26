@@ -80,14 +80,21 @@ pub fn encrypt_share_blob(
     Ok(STANDARD.encode(&*combined))
 }
 
+const MAX_ENCRYPTED_B64_BYTES: usize = 8 * 1024 * 1024;
+const MAX_FRAGMENT_KEY_BYTES: usize = 1024;
+
 /// Decrypt base64(`salt(16B) || nonce(12B) || aes256gcm_ct`) using the URL `#fragment` key.
 pub fn decrypt_share_blob(
     encrypted_b64: &str,
     fragment_key: &str,
     iterations: u32,
 ) -> Result<Zeroizing<String>, ShareCryptoError> {
+    let trimmed = encrypted_b64.trim();
+    if trimmed.len() > MAX_ENCRYPTED_B64_BYTES || fragment_key.len() > MAX_FRAGMENT_KEY_BYTES {
+        return Err(ShareCryptoError::InvalidFormat);
+    }
     let raw = STANDARD
-        .decode(encrypted_b64.trim())
+        .decode(trimmed)
         .map_err(|_| ShareCryptoError::InvalidBase64)?;
     if raw.len() < SALT_LEN + NONCE_LEN + MIN_CIPHERTEXT_LEN {
         return Err(ShareCryptoError::InvalidFormat);
@@ -154,7 +161,14 @@ mod wasm_abi {
         iterations: u32,
         out_len_ptr: *mut u32,
     ) -> *mut u8 {
-        if blob_ptr.is_null() || key_ptr.is_null() || out_len_ptr.is_null() {
+        if blob_ptr.is_null()
+            || key_ptr.is_null()
+            || out_len_ptr.is_null()
+            || blob_len > super::MAX_ENCRYPTED_B64_BYTES
+            || key_len > super::MAX_FRAGMENT_KEY_BYTES
+            || blob_len > isize::MAX as usize
+            || key_len > isize::MAX as usize
+        {
             return ptr::null_mut();
         }
         // SAFETY: Validated non-null pointers for caller-allocated linear memory ranges.
@@ -170,8 +184,10 @@ mod wasm_abi {
             return ptr::null_mut();
         };
 
+        let Ok(len) = u32::try_from(plaintext.len()) else {
+            return ptr::null_mut();
+        };
         let pt_bytes = plaintext.as_bytes().to_vec().into_boxed_slice();
-        let len = pt_bytes.len() as u32;
         let ptr = Box::into_raw(pt_bytes) as *mut u8;
         // SAFETY: Caller passed a valid writable 4-byte buffer pointer in linear memory; write_unaligned
         // avoids UB if `out_len_ptr` came from `wasm_alloc(4)` (`align = 1`; `BUG-029`).

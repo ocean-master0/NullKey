@@ -421,13 +421,43 @@ fn dir_size_bytes(path: &Path) -> u64 {
     total
 }
 
-fn is_forbidden_root_dir(dir: &Path, vault_protected_dirs: &[PathBuf]) -> bool {
-    let norm = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let s = norm.to_string_lossy().to_ascii_lowercase();
-    let clean = s.strip_prefix(r"\\?\").unwrap_or(&s).trim_end_matches('\\');
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
 
-    // Never allow drive roots like `c:` or `d:` or `/`.
-    if clean.is_empty() || clean == "/" {
+fn normalized_lower_path(path: &Path) -> String {
+    let base = fs::canonicalize(path).unwrap_or_else(|_| lexical_normalize(path));
+    let s = base.to_string_lossy().replace('/', "\\").to_lowercase();
+    s.strip_prefix(r"\\?\")
+        .unwrap_or(&s)
+        .trim_end_matches('\\')
+        .to_string()
+}
+
+fn is_path_within(child: &str, parent: &str) -> bool {
+    if child == parent {
+        return true;
+    }
+    child
+        .strip_prefix(parent)
+        .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+fn is_forbidden_root_dir(dir: &Path, vault_protected_dirs: &[PathBuf]) -> bool {
+    let clean = normalized_lower_path(dir);
+
+    // Never allow drive roots like `c:` or `d:`, UNC share roots, or `/`.
+    if clean.is_empty() || clean == "\\" || clean == "/" {
         return true;
     }
     #[cfg(windows)]
@@ -435,19 +465,22 @@ fn is_forbidden_root_dir(dir: &Path, vault_protected_dirs: &[PathBuf]) -> bool {
         if clean.len() == 2 && clean.as_bytes()[1] == b':' {
             return true;
         }
+        if clean.starts_with(r"\\") {
+            return true;
+        }
         for sys in [
             r"c:\windows",
             r"c:\program files",
             r"c:\program files (x86)",
+            r"c:\programdata",
             r"c:\users",
         ] {
-            if clean == sys {
+            if is_path_within(&clean, sys) {
                 return true;
             }
         }
         if let Ok(prof) = std::env::var("USERPROFILE") {
-            let p_low = prof.to_ascii_lowercase();
-            let p_clean = p_low.trim_end_matches('\\');
+            let p_clean = normalized_lower_path(Path::new(&prof));
             if clean == p_clean {
                 return true;
             }
@@ -455,17 +488,20 @@ fn is_forbidden_root_dir(dir: &Path, vault_protected_dirs: &[PathBuf]) -> bool {
     }
 
     for prot in vault_protected_dirs {
-        let pn = fs::canonicalize(prot).unwrap_or_else(|_| prot.to_path_buf());
-        let ps = pn.to_string_lossy().to_ascii_lowercase();
-        let p_clean = ps
-            .strip_prefix(r"\\?\")
-            .unwrap_or(&ps)
-            .trim_end_matches('\\');
-        if clean == p_clean {
+        let p_clean = normalized_lower_path(prot);
+        if !p_clean.is_empty()
+            && (is_path_within(&clean, &p_clean) || is_path_within(&p_clean, &clean))
+        {
             return true;
         }
     }
     false
+}
+
+fn is_symlink_or_reparse(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
 }
 
 fn write_marker(root_dir: &Path) -> Result<()> {
@@ -482,7 +518,13 @@ fn write_marker(root_dir: &Path) -> Result<()> {
 }
 
 fn verify_marker(root_dir: &Path) -> bool {
+    if is_symlink_or_reparse(root_dir) {
+        return false;
+    }
     let path = root_dir.join(AI_MARKER_FILE);
+    if is_symlink_or_reparse(&path) {
+        return false;
+    }
     let Ok(raw) = fs::read_to_string(path) else {
         return false;
     };
@@ -513,22 +555,41 @@ pub fn cleanup_staging(root_dir: &Path) {
     }
 }
 
-/// Safe ZIP extractor with strict Zip-Slip protection: rejects `..`, drive prefixes, absolute
-/// paths, symlinks, and anything escaping `dest_dir`.
+/// Safe ZIP extractor with strict Zip-Slip, symlink, and decompression-bomb protections.
 pub fn extract_engine_zip_safe(zip_path: &Path, dest_dir: &Path) -> Result<usize> {
+    const MAX_ZIP_ENTRIES: usize = 256;
+    const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+    const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
     fs::create_dir_all(dest_dir)?;
     let dest_canon = fs::canonicalize(dest_dir).unwrap_or_else(|_| dest_dir.to_path_buf());
     let file = File::open(zip_path)?;
     let mut archive = ZipArchive::new(file)
         .map_err(|e| ServiceError::Ai(format!("Corrupt engine zip archive: {e}")))?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(ServiceError::Ai(
+            "Archive contains too many entries; aborted for safety.".into(),
+        ));
+    }
 
     let mut extracted = 0usize;
+    let mut total_written = 0u64;
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
             .map_err(|e| ServiceError::Ai(format!("Zip entry read error: {e}")))?;
         if entry.is_dir() {
             continue;
+        }
+        if entry.is_symlink() {
+            return Err(ServiceError::Ai(
+                "Blocked symlink entry inside downloaded zip archive.".into(),
+            ));
+        }
+        if entry.size() > MAX_ENTRY_BYTES {
+            return Err(ServiceError::Ai(
+                "Archive entry exceeds safety size limit.".into(),
+            ));
         }
         let Some(raw_path) = entry.enclosed_name() else {
             return Err(ServiceError::Ai(
@@ -557,14 +618,30 @@ pub fn extract_engine_zip_safe(zip_path: &Path, dest_dir: &Path) -> Result<usize
         }
 
         let target = dest_canon.join(file_name);
-        if !target.starts_with(&dest_canon) {
+        if !target.starts_with(&dest_canon) || is_symlink_or_reparse(&target) {
             return Err(ServiceError::Ai(
-                "Blocked Zip-Slip escape outside engine directory.".into(),
+                "Blocked Zip-Slip or symlink escape outside engine directory.".into(),
             ));
         }
 
         let mut out = BufWriter::new(File::create(&target)?);
-        std::io::copy(&mut entry, &mut out)?;
+        let mut limited = (&mut entry).take(MAX_ENTRY_BYTES + 1);
+        let copied = std::io::copy(&mut limited, &mut out)?;
+        if copied > MAX_ENTRY_BYTES {
+            drop(out);
+            let _ = fs::remove_file(&target);
+            return Err(ServiceError::Ai(
+                "Decompressed archive entry exceeded safety limit.".into(),
+            ));
+        }
+        total_written = total_written.saturating_add(copied);
+        if total_written > MAX_TOTAL_BYTES {
+            drop(out);
+            let _ = fs::remove_file(&target);
+            return Err(ServiceError::Ai(
+                "Total decompressed archive exceeded safety limit.".into(),
+            ));
+        }
         out.flush()?;
         let _ = restrict_file_to_owner(&target);
         extracted += 1;
@@ -611,7 +688,8 @@ impl LlamaEngineService {
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(45))
-            .user_agent("NullKey/2.3.0 (Native llama.cpp Manager)")
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent("NullKey/2.3.0 (Native llama.cpp Loopback)")
             .build()
             .unwrap_or_else(|_| Client::new());
 
@@ -893,12 +971,23 @@ impl LlamaEngineService {
                 offset = offset.saturating_add(spec.size_bytes);
             }
 
-            // Stop any running server before swapping binaries on Windows.
+            // Stop any running server before atomically swapping binaries on Windows (`P2-06`).
             self.unload().await;
-            if engine_dir.exists() {
-                fs::remove_dir_all(&engine_dir)?;
+            let backup_dir = root_dir.join(STAGING_DIR_NAME).join("engine_prev.bak");
+            let had_prev = engine_dir.exists();
+            if had_prev {
+                let _ = fs::remove_dir_all(&backup_dir);
+                fs::rename(&engine_dir, &backup_dir)?;
             }
-            fs::rename(&extract_stage, &engine_dir)?;
+            if let Err(e) = fs::rename(&extract_stage, &engine_dir) {
+                if had_prev && backup_dir.exists() {
+                    let _ = fs::rename(&backup_dir, &engine_dir);
+                }
+                return Err(ServiceError::Ai(format!(
+                    "Failed activating new llama.cpp engine binaries: {e}"
+                )));
+            }
+            let _ = fs::remove_dir_all(&backup_dir);
             write_marker(&root_dir)?;
             let manifest = EngineManifest {
                 release_tag: LLAMA_CPP_RELEASE_TAG.to_string(),
@@ -1038,41 +1127,100 @@ impl LlamaEngineService {
 
         self.installing.store(false, Ordering::SeqCst);
         *self.install_cancel.lock().await = None;
+        if let Err(ref e) = res {
+            let msg = e.to_string();
+            let is_cancel = msg.to_ascii_lowercase().contains("cancel");
+            *self.last_error.write().await = if is_cancel { None } else { Some(msg.clone()) };
+            on_progress(EngineProgress {
+                stage: if is_cancel { "cancelled" } else { "failed" }.into(),
+                label: if is_cancel {
+                    "Download cancelled".into()
+                } else {
+                    "Model download failed".into()
+                },
+                downloaded_bytes: 0,
+                total_bytes: spec.size_bytes,
+                percent: 0.0,
+                speed_mbps: 0.0,
+                error: if is_cancel { None } else { Some(msg) },
+            });
+        }
         res
     }
 
     pub async fn delete_engine_only(&self) -> Result<u64> {
+        if self.installing.load(Ordering::SeqCst) {
+            return Err(ServiceError::Ai(
+                "Cannot delete engine while an installation or download is active.".into(),
+            ));
+        }
         self.unload().await;
         let root_dir = self.config.read().await.root_dir.clone();
+        if !verify_marker(&root_dir) {
+            return Err(ServiceError::Ai(
+                "Safety guard: '.nullkey_ai_marker.json' missing or invalid — refusing delete."
+                    .into(),
+            ));
+        }
         let eng = root_dir.join(ENGINE_DIR_NAME);
+        if is_symlink_or_reparse(&eng) {
+            return Err(ServiceError::Ai(
+                "Safety guard: refusing to follow symlink for engine directory.".into(),
+            ));
+        }
         let bytes = dir_size_bytes(&eng);
         if eng.exists() {
-            fs::remove_dir_all(&eng)?;
+            remove_dir_with_retry(&eng)?;
         }
         Ok(bytes)
     }
 
     pub async fn delete_model_only(&self, model_id: &str) -> Result<u64> {
+        if self.installing.load(Ordering::SeqCst) {
+            return Err(ServiceError::Ai(
+                "Cannot delete models while an installation or download is active.".into(),
+            ));
+        }
         let spec = find_llama_model_spec(model_id)
             .ok_or_else(|| ServiceError::Ai(format!("Unknown model '{model_id}'")))?;
         self.unload().await;
         let root_dir = self.config.read().await.root_dir.clone();
+        if !verify_marker(&root_dir) {
+            return Err(ServiceError::Ai(
+                "Safety guard: '.nullkey_ai_marker.json' missing or invalid — refusing delete."
+                    .into(),
+            ));
+        }
         let dir = spec.model_subdir(&root_dir);
+        if is_symlink_or_reparse(&dir) {
+            return Err(ServiceError::Ai(
+                "Safety guard: refusing to follow symlink for model directory.".into(),
+            ));
+        }
         let bytes = dir_size_bytes(&dir);
         if dir.exists() {
-            fs::remove_dir_all(&dir)?;
+            remove_dir_with_retry(&dir)?;
         }
         Ok(bytes)
     }
 
     /// 1-click Clean Uninstall (`Spec 35` §6):
-    /// Cancels downloads, terminates `llama-server.exe`, verifies `.nullkey_ai_marker.json` and
-    /// path guards, deletes `engine/`, `models/`, and `.staging/` (plus root folder only if empty).
+    /// Cancels downloads, waits for active install task to exit, terminates `llama-server.exe`,
+    /// verifies `.nullkey_ai_marker.json` and path guards, deletes `engine/`, `models/`, and `.staging/`.
     pub async fn clean_uninstall_all(
         &self,
         vault_protected_dirs: &[PathBuf],
     ) -> Result<CleanUninstallReport> {
         self.cancel_install().await;
+        let wait_deadline = Instant::now() + Duration::from_secs(10);
+        while self.installing.load(Ordering::SeqCst) && Instant::now() < wait_deadline {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if self.installing.load(Ordering::SeqCst) {
+            return Err(ServiceError::Ai(
+                "Timed out waiting for active AI download/install to stop. Please retry.".into(),
+            ));
+        }
         self.unload().await;
         let root_dir = self.config.read().await.root_dir.clone();
         clean_uninstall_dir(&root_dir, vault_protected_dirs)
@@ -1117,9 +1265,8 @@ impl LlamaEngineService {
 
         if !resp.status().is_success() {
             let code = resp.status();
-            let body = resp.text().await.unwrap_or_default();
             return Err(ServiceError::Ai(format!(
-                "llama-server error HTTP {code}: {body}"
+                "llama-server returned HTTP {code}"
             )));
         }
 
@@ -1133,9 +1280,22 @@ impl LlamaEngineService {
             srv.last_used = Instant::now();
         }
 
-        let body: Value = resp
-            .json()
+        const MAX_CHAT_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+        let mut raw_bytes = Vec::new();
+        let mut resp = resp;
+        while let Some(chunk) = resp
+            .chunk()
             .await
+            .map_err(|e| ServiceError::Ai(format!("Failed reading llama-server reply: {e}")))?
+        {
+            if raw_bytes.len().saturating_add(chunk.len()) > MAX_CHAT_RESPONSE_BYTES {
+                return Err(ServiceError::Ai(
+                    "llama-server response exceeded safety limit.".into(),
+                ));
+            }
+            raw_bytes.extend_from_slice(&chunk);
+        }
+        let body: Value = serde_json::from_slice(&raw_bytes)
             .map_err(|e| ServiceError::Ai(format!("Invalid llama-server JSON: {e}")))?;
         let text = body
             .pointer("/choices/0/message/content")
@@ -1178,12 +1338,20 @@ impl LlamaEngineService {
             *guard = None;
         }
 
+        struct KeyFileGuard(PathBuf);
+        impl Drop for KeyFileGuard {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+
         let port = pick_ephemeral_port()?;
         let api_key = Zeroizing::new(hex::encode(random_bytes::<32>()?));
         let key_dir = cfg.root_dir.join(STAGING_DIR_NAME);
         fs::create_dir_all(&key_dir)?;
         let key_file = key_dir.join(format!(".nkkey_{}.tmp", uuid::Uuid::new_v4()));
         fs::write(&key_file, api_key.as_bytes())?;
+        let key_guard = KeyFileGuard(key_file.clone());
         let _ = restrict_file_to_owner(&key_file);
 
         let gpu = detect_system_gpu();
@@ -1193,8 +1361,10 @@ impl LlamaEngineService {
             _ => "0",
         };
 
+        let engine_dir = cfg.root_dir.join(ENGINE_DIR_NAME);
         let mut cmd = Command::new(&bin);
-        cmd.arg("-m")
+        cmd.current_dir(&engine_dir)
+            .arg("-m")
             .arg(&model_path)
             .arg("--host")
             .arg("127.0.0.1")
@@ -1259,7 +1429,7 @@ impl LlamaEngineService {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        let _ = fs::remove_file(&key_file);
+        drop(key_guard);
 
         if !ready {
             let _ = child.kill();
@@ -1304,6 +1474,11 @@ pub fn clean_uninstall_dir(
             root_removed: false,
             remaining_errors: Vec::new(),
         });
+    }
+    if is_symlink_or_reparse(root_dir) {
+        return Err(ServiceError::Ai(
+            "Safety guard: refusing to uninstall from a symlink/junction directory.".into(),
+        ));
     }
     if !verify_marker(root_dir) {
         return Err(ServiceError::Ai(
@@ -1380,7 +1555,7 @@ fn remove_dir_with_retry(path: &Path) -> std::io::Result<()> {
 
 #[allow(clippy::too_many_arguments)]
 async fn download_verified_stream<F>(
-    http: &Client,
+    _http: &Client,
     url: &str,
     dest_path: &Path,
     expected_sha256: &str,
@@ -1399,9 +1574,16 @@ where
         dest_path.display(),
         uuid::Uuid::new_v4()
     ));
+    let dl_http = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .https_only(true)
+        .user_agent("NullKey/2.3.0 (Native llama.cpp Downloader)")
+        .build()
+        .map_err(|e| ServiceError::Ai(format!("HTTP client error: {e}")))?;
+
     let mut resp = tokio::select! {
         _ = cancel.cancelled() => return Err(ServiceError::Ai("Download cancelled.".into())),
-        r = http.get(url).send() => r.map_err(|e| ServiceError::Ai(format!("Download failed: {e}")))?,
+        r = dl_http.get(url).send() => r.map_err(|e| ServiceError::Ai(format!("Download failed: {e}")))?,
     };
     if !resp.status().is_success() {
         return Err(ServiceError::Ai(format!(
@@ -1409,11 +1591,18 @@ where
             resp.status()
         )));
     }
+    let max_bytes = expected_size_bytes.saturating_add(32 * 1024 * 1024);
+    if let Some(cl) = resp.content_length()
+        && cl > max_bytes
+    {
+        return Err(ServiceError::Ai(
+            "Remote file size exceeds expected safety limit.".into(),
+        ));
+    }
 
     let mut file = BufWriter::new(File::create(&part_path)?);
     let mut hasher = Sha256::new();
     let mut written = 0u64;
-    let max_bytes = expected_size_bytes.saturating_add(32 * 1024 * 1024);
     let started = Instant::now();
     let mut last_emit = Instant::now();
 
@@ -1424,10 +1613,21 @@ where
                 let _ = fs::remove_file(&part_path);
                 return Err(ServiceError::Ai("Download cancelled.".into()));
             }
-            c = resp.chunk() => c.map_err(|e| {
-                let _ = fs::remove_file(&part_path);
-                ServiceError::Ai(format!("Stream error: {e}"))
-            })?,
+            c = tokio::time::timeout(Duration::from_secs(45), resp.chunk()) => {
+                match c {
+                    Ok(Ok(val)) => val,
+                    Ok(Err(e)) => {
+                        drop(file);
+                        let _ = fs::remove_file(&part_path);
+                        return Err(ServiceError::Ai(format!("Stream error: {e}")));
+                    }
+                    Err(_) => {
+                        drop(file);
+                        let _ = fs::remove_file(&part_path);
+                        return Err(ServiceError::Ai("Download stalled (no data for 45s).".into()));
+                    }
+                }
+            }
         };
         let Some(chunk) = next else {
             break;

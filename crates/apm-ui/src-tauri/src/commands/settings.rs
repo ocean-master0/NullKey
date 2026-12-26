@@ -50,10 +50,14 @@ pub async fn settings_get_overview(state: State<'_, ManagedState>) -> IpcResult<
     let db_path = st.config.paths.db_path().to_string_lossy().into_owned();
 
     let session = st.require_session()?;
-    let db_path = if session.is_duress {
-        "Local Encrypted Vault".to_string()
+    let (db_path, export_dir, backups_dir) = if session.is_duress {
+        (
+            "Local Encrypted Vault".to_string(),
+            "Local Folder".to_string(),
+            "Local Folder".to_string(),
+        )
     } else {
-        db_path
+        (db_path, export_dir, backups_dir)
     };
     let stats = session.db.get_statistics()?;
 
@@ -352,6 +356,8 @@ pub async fn settings_set_launcher_config(
 
     let mut st = state.0.write().await;
     st.touch_activity();
+    // Authorize session BEFORE rebinding OS global hotkey (`P2-14`).
+    let _ = st.require_session()?;
     let (hk_ok, hk_err) = if let Some(ref hk) = st.hotkey_controller {
         let prev_shortcut = st.launcher_shortcut.clone();
         let res = hk.rebind(&normalized_shortcut);

@@ -809,6 +809,7 @@ pub async fn qsafe_export_entries(
     let (safe_arc, start_epoch) = {
         let mut st = state.0.write().await;
         st.touch_activity();
+        let _ = st.require_session()?;
         st.record_behavioral_action(SensitiveAction::HighRiskWorkspaceOpen);
         let safe_arc = st
             .unlocked_safes
@@ -1132,8 +1133,19 @@ pub async fn qsafe_restore_mirror(
     state: State<'_, ManagedState>,
     safe_id: String,
 ) -> IpcResult<usize> {
-    let (primary, mirror, anchor_sha, allowed_blobs, reg_lock, acl_on, shield) = {
+    let (
+        primary,
+        mirror,
+        anchor_sha,
+        allowed_blobs,
+        reg_lock,
+        acl_on,
+        shield,
+        start_profile,
+        start_epoch,
+    ) = {
         let st = state.0.read().await;
+        let _ = st.require_session()?;
         let reg = load_registry(&st)?
             .into_iter()
             .find(|r| r.safe_id == safe_id)
@@ -1156,6 +1168,8 @@ pub async fn qsafe_restore_mirror(
             reg.handle_lock_enabled,
             reg.ntfs_acl_shield,
             st.safe_shield.clone(),
+            st.active_profile_id.clone(),
+            st.lock_epoch,
         )
     };
     let sid_job = safe_id.clone();
@@ -1174,8 +1188,11 @@ pub async fn qsafe_restore_mirror(
     .map_err(|e| IpcError::new("INTERNAL", format!("Mirror restore error: {e}")))??;
 
     let mut st = state.0.write().await;
+    if st.active_profile_id != start_profile || st.lock_epoch != start_epoch {
+        return Ok(restored);
+    }
     st.safe_tamper_events.retain(|e| e.safe_id != safe_id);
-    if let Some(ref session) = st.session {
+    if let Ok(session) = st.require_session() {
         let _ = append_sealed_audit_event(
             &session.db,
             session.dek(),
@@ -1204,6 +1221,10 @@ pub async fn qsafe_list_tamper_events(
     safe_id: Option<String>,
 ) -> IpcResult<Vec<SafeTamperEvent>> {
     let st = state.0.read().await;
+    let session = st.require_session()?;
+    if session.is_duress {
+        return Ok(Vec::new());
+    }
     let out = st
         .safe_tamper_events
         .iter()
@@ -1219,6 +1240,13 @@ pub async fn qsafe_clear_tamper_events(
     safe_id: Option<String>,
 ) -> IpcResult<()> {
     let mut st = state.0.write().await;
+    let session = st.require_session()?;
+    if session.is_duress {
+        return Err(IpcError::new(
+            "DURESS_BLOCKED",
+            "Unavailable in Duress Mode.",
+        ));
+    }
     match safe_id {
         Some(id) => st.safe_tamper_events.retain(|e| e.safe_id != id),
         None => st.safe_tamper_events.clear(),

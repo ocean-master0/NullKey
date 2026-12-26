@@ -112,7 +112,11 @@ export const LocalAiUninstallModal: React.FC<LocalAiUninstallModalProps> = ({
           <Button variant="secondary" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="danger" disabled={busy} onClick={onConfirm}>
+          <Button
+            variant="danger"
+            disabled={busy || Boolean(status.installing)}
+            onClick={onConfirm}
+          >
             <Trash size={15} />
             {busy ? "Uninstalling…" : "Confirm Clean Uninstall (Engine & Models)"}
           </Button>

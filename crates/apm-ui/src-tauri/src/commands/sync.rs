@@ -79,10 +79,34 @@ pub async fn sync_connect_oauth(
     let secrets = GoogleDriveClient::load_client_secrets(path_opt.as_deref())?;
     let mut gd = gdrive_arc.lock().await;
     gd.run_loopback_oauth_flow(&secrets, |url| {
+        if !apm_services::gdrive::is_allowed_google_oauth_url(url)
+            || url.chars().any(|c| c.is_control())
+        {
+            return;
+        }
         #[cfg(windows)]
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn();
+        {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::UI::Shell::ShellExecuteW;
+            use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+            let op: Vec<u16> = "open\0".encode_utf16().collect();
+            let wide_url: Vec<u16> = std::ffi::OsStr::new(url)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            #[allow(unsafe_code)]
+            // SAFETY: Valid null-terminated UTF-16 strings passed to Win32 ShellExecuteW (no cmd.exe shell).
+            unsafe {
+                ShellExecuteW(
+                    std::ptr::null_mut(),
+                    op.as_ptr(),
+                    wide_url.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    SW_SHOWNORMAL,
+                );
+            }
+        }
         #[cfg(target_os = "macos")]
         let _ = std::process::Command::new("open").arg(url).spawn();
         #[cfg(all(unix, not(target_os = "macos")))]

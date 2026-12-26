@@ -125,8 +125,11 @@ impl BreachChecker {
             }
         };
 
-        let body = match resp.text().await {
-            Ok(t) => t,
+        const MAX_HIBP_BODY_BYTES: usize = 2 * 1024 * 1024;
+        let mut resp = resp;
+        let mut raw = Vec::new();
+        while let Some(chunk) = match resp.chunk().await {
+            Ok(c) => c,
             Err(err) => {
                 tracing::warn!(error = %err, "HIBP response body read failed");
                 return BreachCheckResult {
@@ -136,7 +139,19 @@ impl BreachChecker {
                     from_cache: false,
                 };
             }
-        };
+        } {
+            if raw.len().saturating_add(chunk.len()) > MAX_HIBP_BODY_BYTES {
+                tracing::warn!("HIBP response exceeded 2 MiB safety limit");
+                return BreachCheckResult {
+                    breached: false,
+                    count: 0,
+                    reachable: false,
+                    from_cache: false,
+                };
+            }
+            raw.extend_from_slice(&chunk);
+        }
+        let body = String::from_utf8_lossy(&raw).into_owned();
 
         let suffixes = parse_hibp_range_body(&body);
         let count = suffixes.get(&suffix).copied().unwrap_or(0);

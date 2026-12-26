@@ -208,7 +208,7 @@ impl SafeShieldManager {
     }
 
     /// Runs an authorized NullKey write closure with handle locks lifted & false-positive alerts suppressed,
-    /// then refreshes the baseline snapshot and re-acquires locks cleanly.
+    /// then refreshes the baseline snapshot and re-acquires locks cleanly (even if `f` panics).
     pub fn run_authorized_write<T>(
         &self,
         safe_id: &str,
@@ -216,32 +216,48 @@ impl SafeShieldManager {
         reacquire_lock: bool,
         f: impl FnOnce() -> T,
     ) -> T {
+        struct ShieldRestoreGuard<'a> {
+            inner: &'a Mutex<SafeShieldInner>,
+            safe_id: String,
+            root_dir: PathBuf,
+            reacquire_lock: bool,
+        }
+        impl Drop for ShieldRestoreGuard<'_> {
+            fn drop(&mut self) {
+                let next_snap = capture_safe_snapshot(&self.root_dir);
+                let locks = if self.reacquire_lock {
+                    acquire_handle_locks(&self.root_dir)
+                } else {
+                    Vec::new()
+                };
+                if let Ok(mut guard) = self.inner.lock() {
+                    guard
+                        .snapshots
+                        .insert(self.safe_id.clone(), (self.root_dir.clone(), next_snap));
+                    if !locks.is_empty() {
+                        guard.locks.insert(self.safe_id.clone(), locks);
+                    }
+                    if let Some(cnt) = guard.suppressed.get_mut(&self.safe_id) {
+                        *cnt = cnt.saturating_sub(1);
+                        if *cnt == 0 {
+                            guard.suppressed.remove(&self.safe_id);
+                        }
+                    }
+                }
+            }
+        }
+
         if let Ok(mut guard) = self.inner.lock() {
             *guard.suppressed.entry(safe_id.to_string()).or_insert(0) += 1;
             guard.locks.remove(safe_id);
         }
-        let result = f();
-        let next_snap = capture_safe_snapshot(root_dir);
-        let locks = if reacquire_lock {
-            acquire_handle_locks(root_dir)
-        } else {
-            Vec::new()
+        let _restore = ShieldRestoreGuard {
+            inner: &self.inner,
+            safe_id: safe_id.to_string(),
+            root_dir: root_dir.to_path_buf(),
+            reacquire_lock,
         };
-        if let Ok(mut guard) = self.inner.lock() {
-            guard
-                .snapshots
-                .insert(safe_id.to_string(), (root_dir.to_path_buf(), next_snap));
-            if !locks.is_empty() {
-                guard.locks.insert(safe_id.to_string(), locks);
-            }
-            if let Some(cnt) = guard.suppressed.get_mut(safe_id) {
-                *cnt = cnt.saturating_sub(1);
-                if *cnt == 0 {
-                    guard.suppressed.remove(safe_id);
-                }
-            }
-        }
-        result
+        f()
     }
 
     /// Polls all monitored Safes and returns newly detected external tamper events.

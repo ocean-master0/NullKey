@@ -172,22 +172,44 @@ pub async fn ai_local_disk_space(
     state: State<'_, ManagedState>,
     dir: Option<String>,
 ) -> IpcResult<LocalDiskSpaceInfo> {
-    let target = match dir {
-        Some(d) if !d.trim().is_empty() => PathBuf::from(d),
-        _ => {
-            let st = state.0.read().await;
-            PathBuf::from(st.local_llm.status().await.model_dir)
+    let target = {
+        let st = state.0.read().await;
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "Local AI disk inspection is unavailable in Duress Mode.",
+            ));
+        }
+        match dir {
+            Some(d) if !d.trim().is_empty() => PathBuf::from(d),
+            _ => PathBuf::from(st.local_llm.status().await.model_dir),
         }
     };
-    let check = validate_writable_dir(&target);
-    let free_bytes = platform::available_disk_bytes(&target);
+    let probe_dir = if target.exists() {
+        target.as_path()
+    } else {
+        target
+            .ancestors()
+            .find(|p| p.exists())
+            .unwrap_or(target.as_path())
+    };
+    let writable = probe_dir
+        .metadata()
+        .map(|m| m.is_dir() && !m.permissions().readonly())
+        .unwrap_or(false);
+    let free_bytes = platform::available_disk_bytes(probe_dir);
     let enough_for_1b = free_bytes.is_none_or(|b| b >= 1_200_000_000);
     Ok(LocalDiskSpaceInfo {
         dir: target.to_string_lossy().into_owned(),
-        writable: check.is_ok(),
+        writable,
         free_bytes,
         enough_for_1b,
-        error: check.err().map(|e| e.to_string()),
+        error: if writable {
+            None
+        } else {
+            Some("Directory is not writable or does not exist".to_string())
+        },
     })
 }
 
@@ -312,6 +334,30 @@ pub async fn ai_local_download_model(
     let llm = {
         let mut st = state.0.write().await;
         let root_dir = st.root_dir.clone();
+        if let Some(ref dir) = target_dir {
+            let candidate = std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir));
+            let c_low = candidate.to_string_lossy().to_lowercase();
+            let c_clean = c_low
+                .strip_prefix(r"\\?\")
+                .unwrap_or(&c_low)
+                .trim_end_matches('\\');
+            for prot in protected_vault_dirs(&st) {
+                let p_canon = std::fs::canonicalize(&prot).unwrap_or(prot);
+                let p_low = p_canon.to_string_lossy().to_lowercase();
+                let p_clean = p_low
+                    .strip_prefix(r"\\?\")
+                    .unwrap_or(&p_low)
+                    .trim_end_matches('\\');
+                if !p_clean.is_empty()
+                    && (c_clean == p_clean || c_clean.starts_with(&format!(r"{p_clean}\")))
+                {
+                    return Err(crate::error::IpcError::new(
+                        "AI_UNAVAILABLE",
+                        "Cannot store AI models inside the NullKey vault directory.",
+                    ));
+                }
+            }
+        }
         {
             let session = st.require_session()?;
             if session.is_duress {
@@ -353,7 +399,13 @@ pub async fn ai_local_download_model(
 pub async fn ai_local_cancel_download(state: State<'_, ManagedState>) -> IpcResult<bool> {
     let llm = {
         let st = state.0.read().await;
-        let _ = st.require_session()?;
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "Local AI controls are unavailable in Duress Mode.",
+            ));
+        }
         Arc::clone(&st.local_llm)
     };
     llm.cancel_download().await;
@@ -365,7 +417,13 @@ pub async fn ai_local_unload_model(state: State<'_, ManagedState>) -> IpcResult<
     let llm = {
         let mut st = state.0.write().await;
         st.touch_activity();
-        let _ = st.require_session()?;
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "Local AI controls are unavailable in Duress Mode.",
+            ));
+        }
         Arc::clone(&st.local_llm)
     };
     llm.unload_model().await;
@@ -380,7 +438,13 @@ pub async fn ai_local_delete_model(
     let llm = {
         let mut st = state.0.write().await;
         st.touch_activity();
-        let _ = st.require_session()?;
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "Local AI model deletion is unavailable in Duress Mode.",
+            ));
+        }
         Arc::clone(&st.local_llm)
     };
     Ok(llm.delete_model(&model_id).await?)
@@ -574,7 +638,7 @@ pub async fn ai_engine_install(
     backend: LlamaBackend,
     target_dir: Option<String>,
 ) -> IpcResult<bool> {
-    let (engine, protected) = {
+    let (engine, protected, start_profile, start_epoch) = {
         let mut st = state.0.write().await;
         st.touch_activity();
         let session = st.require_session()?;
@@ -584,20 +648,41 @@ pub async fn ai_engine_install(
                 "AI Engine install is unavailable in Duress Mode.",
             ));
         }
-        if let Some(ref d) = target_dir
-            && !d.trim().is_empty()
-        {
-            let _ = session.db.save_setting(SETTING_LLAMA_ROOT_DIR, d);
-        }
-        let _ = session
-            .db
-            .save_setting(SETTING_LLAMA_BACKEND, &backend.as_str());
-        (Arc::clone(&st.llama_engine), protected_vault_dirs(&st))
+        (
+            Arc::clone(&st.llama_engine),
+            protected_vault_dirs(&st),
+            st.active_profile_id.clone(),
+            st.lock_epoch,
+        )
     };
 
     let dir_opt = target_dir
+        .clone()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
+    // Validate directory & backend before persisting settings (`P2-08`).
+    engine
+        .configure(dir_opt.clone(), Some(backend), None, &protected)
+        .await?;
+
+    {
+        let st = state.0.read().await;
+        if st.active_profile_id == start_profile
+            && st.lock_epoch == start_epoch
+            && let Ok(session) = st.require_session()
+            && !session.is_duress
+        {
+            if let Some(ref d) = target_dir
+                && !d.trim().is_empty()
+            {
+                let _ = session.db.save_setting(SETTING_LLAMA_ROOT_DIR, d);
+            }
+            let _ = session
+                .db
+                .save_setting(SETTING_LLAMA_BACKEND, &backend.as_str());
+        }
+    }
+
     tauri::async_runtime::spawn(async move {
         let emit_app = app.clone();
         let _ = engine
@@ -617,7 +702,7 @@ pub async fn ai_engine_download_model(
     model_id: String,
     target_dir: Option<String>,
 ) -> IpcResult<bool> {
-    let (engine, protected) = {
+    let (engine, protected, start_profile, start_epoch) = {
         let mut st = state.0.write().await;
         st.touch_activity();
         let session = st.require_session()?;
@@ -627,18 +712,39 @@ pub async fn ai_engine_download_model(
                 "Model download is unavailable in Duress Mode.",
             ));
         }
-        if let Some(ref d) = target_dir
-            && !d.trim().is_empty()
-        {
-            let _ = session.db.save_setting(SETTING_LLAMA_ROOT_DIR, d);
-        }
-        let _ = session.db.save_setting(SETTING_LLAMA_MODEL_ID, &model_id);
-        (Arc::clone(&st.llama_engine), protected_vault_dirs(&st))
+        (
+            Arc::clone(&st.llama_engine),
+            protected_vault_dirs(&st),
+            st.active_profile_id.clone(),
+            st.lock_epoch,
+        )
     };
 
     let dir_opt = target_dir
+        .clone()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
+    // Validate directory & model ID before persisting settings (`P2-08`).
+    engine
+        .configure(dir_opt.clone(), None, Some(model_id.clone()), &protected)
+        .await?;
+
+    {
+        let st = state.0.read().await;
+        if st.active_profile_id == start_profile
+            && st.lock_epoch == start_epoch
+            && let Ok(session) = st.require_session()
+            && !session.is_duress
+        {
+            if let Some(ref d) = target_dir
+                && !d.trim().is_empty()
+            {
+                let _ = session.db.save_setting(SETTING_LLAMA_ROOT_DIR, d);
+            }
+            let _ = session.db.save_setting(SETTING_LLAMA_MODEL_ID, &model_id);
+        }
+    }
+
     tauri::async_runtime::spawn(async move {
         let emit_app = app.clone();
         let _ = engine
@@ -655,7 +761,13 @@ pub async fn ai_engine_download_model(
 pub async fn ai_engine_cancel_install(state: State<'_, ManagedState>) -> IpcResult<bool> {
     let engine = {
         let st = state.0.read().await;
-        let _ = st.require_session()?;
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "AI Engine controls are unavailable in Duress Mode.",
+            ));
+        }
         Arc::clone(&st.llama_engine)
     };
     engine.cancel_install().await;
@@ -667,7 +779,13 @@ pub async fn ai_engine_unload(state: State<'_, ManagedState>) -> IpcResult<Llama
     let engine = {
         let mut st = state.0.write().await;
         st.touch_activity();
-        let _ = st.require_session()?;
+        let session = st.require_session()?;
+        if session.is_duress {
+            return Err(crate::error::IpcError::new(
+                "AI_UNAVAILABLE",
+                "AI Engine controls are unavailable in Duress Mode.",
+            ));
+        }
         Arc::clone(&st.llama_engine)
     };
     engine.unload().await;
@@ -749,11 +867,13 @@ pub async fn ai_engine_uninstall_all(
             let _ = session.db.save_setting(SETTING_LLAMA_MODEL_ID, &"");
             let _ = session.db.save_setting(SETTING_AI_MODEL_DIR, &"");
             let _ = session.db.save_setting(SETTING_AI_MODEL_ID, &"");
+            if report.remaining_errors.is_empty() {
+                let root_dir = st.root_dir.clone();
+                st.registry.shared_ai_model_dir = None;
+                st.registry.shared_ai_model_id = None;
+                let _ = st.registry.save(&root_dir);
+            }
         }
-        let root_dir = st.root_dir.clone();
-        st.registry.shared_ai_model_dir = None;
-        st.registry.shared_ai_model_id = None;
-        let _ = st.registry.save(&root_dir);
     }
     Ok(report)
 }

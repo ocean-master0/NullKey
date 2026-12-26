@@ -500,7 +500,10 @@ impl GoogleDriveClient {
                     found_state = Some(v.into_owned());
                 }
             }
-            let ok = found_state.as_deref() == Some(state_token.as_str()) && found_code.is_some();
+            let state_ok = found_state.as_deref().is_some_and(|s| {
+                apm_crypto::memlock::constant_time_eq(s.as_bytes(), state_token.as_bytes())
+            });
+            let ok = state_ok && found_code.is_some();
             let (status_line, body) = if ok {
                 (
                     "HTTP/1.1 200 OK",
@@ -518,10 +521,15 @@ impl GoogleDriveClient {
                 body
             );
             let _ = stream.write_all(http_reply.as_bytes()).await;
-            break (found_code, found_state);
+            if ok {
+                break (found_code, found_state);
+            }
+            continue;
         };
 
-        if returned_state.as_deref() != Some(state_token.as_str()) {
+        if !returned_state.as_deref().is_some_and(|s| {
+            apm_crypto::memlock::constant_time_eq(s.as_bytes(), state_token.as_bytes())
+        }) {
             return Err(ServiceError::GoogleDrive(
                 "OAuth CSRF state mismatch".into(),
             ));
@@ -597,8 +605,12 @@ impl GoogleDriveClient {
 
         let token_endpoint = if tok.token_uri.is_empty() {
             self.oauth_token_url.as_str()
-        } else {
+        } else if is_allowed_google_oauth_url(&tok.token_uri) {
             tok.token_uri.as_str()
+        } else {
+            return Err(ServiceError::GoogleDrive(
+                "Blocked untrusted token_uri in stored Drive credentials.".into(),
+            ));
         };
         let resp = self
             .http
@@ -924,7 +936,7 @@ pub fn spawn_auto_sync_worker(
     Ok(handle)
 }
 
-fn is_allowed_google_oauth_url(raw: &str) -> bool {
+pub fn is_allowed_google_oauth_url(raw: &str) -> bool {
     let Ok(parsed) = url::Url::parse(raw) else {
         return false;
     };

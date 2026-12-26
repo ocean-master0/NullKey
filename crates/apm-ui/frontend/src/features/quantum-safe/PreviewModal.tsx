@@ -96,13 +96,36 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
     };
   }, [safeId, entry?.id]);
 
+  const copyTimerRef = React.useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   if (!entry) return null;
 
   const handleCopyText = async () => {
     if (!textView || entry.no_copy) return;
-    await callIpc("security_copy_secret", { text: textView.content, label: entry.name }).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    setErr(null);
+    try {
+      await callIpc("security_copy_secret", {
+        secret: textView.content,
+        label: entry.name,
+      });
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch (e) {
+      setErr(String(e));
+    }
   };
 
   return (
@@ -216,6 +239,7 @@ export const PreviewModal: React.FC<PreviewModalProps> = ({
             <iframe
               title={entry.name}
               src={tokenView.url}
+              sandbox="allow-same-origin"
               className="w-full h-[72vh] rounded-[6px] bg-white"
             />
           )}

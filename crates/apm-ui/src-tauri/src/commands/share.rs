@@ -247,7 +247,7 @@ pub async fn share_create(
         let mut st = state.0.write().await;
         if st.active_profile_id == start_profile
             && st.lock_epoch == start_epoch
-            && let Some(ref session) = st.session
+            && let Ok(session) = st.require_session()
         {
             if let Ok(ref info) = info_res {
                 let _ = append_sealed_audit_event(

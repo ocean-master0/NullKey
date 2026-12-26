@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "NullKey",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "identifier": "com.nullkey.vault",
   "build": {
     "beforeDevCommand": "npm --prefix frontend run dev",
