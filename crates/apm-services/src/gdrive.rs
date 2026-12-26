@@ -603,7 +603,7 @@ impl GoogleDriveClient {
             ));
         };
 
-        let token_endpoint = if tok.token_uri.is_empty() {
+        let token_endpoint = if tok.token_uri.is_empty() || tok.token_uri == self.oauth_token_url {
             self.oauth_token_url.as_str()
         } else if is_allowed_google_oauth_url(&tok.token_uri) {
             tok.token_uri.as_str()

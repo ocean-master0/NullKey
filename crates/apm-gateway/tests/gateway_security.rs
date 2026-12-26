@@ -116,8 +116,9 @@ fn nvidia_helpers_rate_limit_replay_and_hmac_fail_closed() {
     assert!(!replay.verify_and_record("n1", now));
     assert!(!replay.verify_and_record("n2", now - 400)); // expired >300s
     assert!(replay.verify_and_record("n2", now));
-    assert!(replay.verify_and_record("n3", now));
-    assert!(replay.verify_and_record("n1", now)); // n1 evicted by capacity 2
+    // Fail-closed at capacity 2: unexpired nonces `n1`/`n2` MUST remain protected (`P2-26`).
+    assert!(!replay.verify_and_record("n3", now));
+    assert!(!replay.verify_and_record("n1", now));
 }
 
 #[derive(Debug)]

@@ -45,7 +45,8 @@ fn ai_sanitizer_blocks_injections_dangerous_cmds_and_truncates() {
     assert!(truncated.ends_with('.'));
 
     let redacted = redact_sensitive("token: AbCdEfGhIjKlMnOpQrStUvWxYz123456");
-    assert!(redacted.contains("AbCd…[redacted]"));
+    assert!(redacted.contains("[redacted]"));
+    assert!(!redacted.contains("AbCd"));
     assert!(!redacted.contains("EfGhIjKlMn"));
 }
 

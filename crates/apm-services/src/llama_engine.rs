@@ -473,11 +473,15 @@ fn is_forbidden_root_dir(dir: &Path, vault_protected_dirs: &[PathBuf]) -> bool {
             r"c:\program files",
             r"c:\program files (x86)",
             r"c:\programdata",
-            r"c:\users",
         ] {
             if is_path_within(&clean, sys) {
                 return true;
             }
+        }
+        // Block `C:\Users` itself and `%USERPROFILE%` root, while allowing dedicated subfolders
+        // like `C:\Users\Alice\NullKeyAI` (and CI `TempDir` paths inside `AppData\Local\Temp`).
+        if clean == r"c:\users" {
+            return true;
         }
         if let Ok(prof) = std::env::var("USERPROFILE") {
             let p_clean = normalized_lower_path(Path::new(&prof));
