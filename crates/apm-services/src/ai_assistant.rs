@@ -1396,6 +1396,10 @@ fn normalize_spacing(line: &str) -> String {
     line.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn is_literal_note_line(line: &str) -> bool {
+    line.contains("-----") || line.contains("://") || (line.contains('=') && !line.contains(' '))
+}
+
 /// Deterministic, lossless local note polisher — never drops URLs, numbers, keys, or PINs.
 pub fn deterministic_polish_note(title: &str, content: &str, style: NoteRewriteStyle) -> String {
     let raw_lines: Vec<String> = content
@@ -1404,7 +1408,7 @@ pub fn deterministic_polish_note(title: &str, content: &str, style: NoteRewriteS
         .filter(|l| !l.is_empty())
         .map(|l| {
             // Leave PEM / key / code-like lines completely untouched.
-            if l.contains("-----") || l.contains("://") || (l.contains('=') && !l.contains(' ')) {
+            if is_literal_note_line(l) {
                 l.to_string()
             } else {
                 normalize_spacing(l)
@@ -1420,7 +1424,7 @@ pub fn deterministic_polish_note(title: &str, content: &str, style: NoteRewriteS
         NoteRewriteStyle::FixGrammar => raw_lines
             .into_iter()
             .map(|l| {
-                if l.contains("-----") || l.contains("://") {
+                if is_literal_note_line(&l) {
                     return l;
                 }
                 let mut fixed = capitalize_first(&l);
@@ -1440,7 +1444,11 @@ pub fn deterministic_polish_note(title: &str, content: &str, style: NoteRewriteS
             for l in raw_lines {
                 let key = l.to_ascii_lowercase();
                 if seen.insert(key) {
-                    out.push(capitalize_first(&l));
+                    if is_literal_note_line(&l) {
+                        out.push(l);
+                    } else {
+                        out.push(capitalize_first(&l));
+                    }
                 }
             }
             out.join("\n")
@@ -1452,8 +1460,14 @@ pub fn deterministic_polish_note(title: &str, content: &str, style: NoteRewriteS
                 out.push(String::new());
             }
             for (idx, l) in raw_lines.into_iter().enumerate() {
+                if l.contains("-----") || (l.contains('=') && !l.contains(' ')) {
+                    out.push(l);
+                    continue;
+                }
                 let stripped = l.trim_start_matches(['•', '-', '*']).trim_start();
-                if stripped.contains(':') && !stripped.contains("://") {
+                if stripped.contains("://") {
+                    out.push(format!("{}. {stripped}", idx + 1));
+                } else if stripped.contains(':') {
                     out.push(format!("• {}", capitalize_first(stripped)));
                 } else {
                     out.push(format!("{}. {}", idx + 1, capitalize_first(stripped)));
@@ -1464,7 +1478,7 @@ pub fn deterministic_polish_note(title: &str, content: &str, style: NoteRewriteS
         NoteRewriteStyle::Improve => {
             let mut out = Vec::new();
             for l in raw_lines {
-                if l.contains("-----") || l.contains("://") {
+                if is_literal_note_line(&l) {
                     out.push(l);
                     continue;
                 }
