@@ -436,8 +436,35 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 }
 
 fn normalized_lower_path(path: &Path) -> String {
-    let base = fs::canonicalize(path).unwrap_or_else(|_| lexical_normalize(path));
-    let s = base.to_string_lossy().replace('/', "\\").to_lowercase();
+    let lex = lexical_normalize(path);
+    // Canonicalize the nearest existing ancestor so non-existent child paths resolve
+    // Windows 8.3 short names (e.g. `RUNNER~1` -> `runneradmin`) and junctions consistently.
+    let resolved = if lex.exists() {
+        fs::canonicalize(&lex).unwrap_or(lex)
+    } else {
+        let mut tail = Vec::new();
+        let mut cur = lex.as_path();
+        while !cur.exists() {
+            let Some(name) = cur.file_name() else {
+                break;
+            };
+            tail.push(name.to_os_string());
+            let Some(parent) = cur.parent() else {
+                break;
+            };
+            cur = parent;
+        }
+        let mut base = if cur.exists() {
+            fs::canonicalize(cur).unwrap_or_else(|_| cur.to_path_buf())
+        } else {
+            cur.to_path_buf()
+        };
+        for seg in tail.into_iter().rev() {
+            base.push(seg);
+        }
+        base
+    };
+    let s = resolved.to_string_lossy().replace('/', "\\").to_lowercase();
     s.strip_prefix(r"\\?\")
         .unwrap_or(&s)
         .trim_end_matches('\\')
