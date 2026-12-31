@@ -305,7 +305,7 @@ jobs:
           target: google_apis_ps16k
           arch: x86_64
           profile: pixel_6
-          script: bash -eo pipefail -c 'PAGE_SIZE=$(adb shell getconf PAGE_SIZE | tr -d "\r"); echo "Emulator PAGE_SIZE=$PAGE_SIZE"; test "$PAGE_SIZE" = "16384"; APP_APK=$(find apks -path "*github/debug/*" -name "*x86_64*.apk" | head -n 1); TEST_APK=$(find apks -path "*androidTest*" -name "*.apk" | head -n 1); test -n "$APP_APK" && test -n "$TEST_APK"; echo "Installing $APP_APK and $TEST_APK"; adb install -r "$APP_APK"; adb install -r "$TEST_APK"; OUT=$(adb shell am instrument -w com.nullkey.vault.test/androidx.test.runner.AndroidJUnitRunner | tr -d "\r"); echo "$OUT"; echo "$OUT" | grep -q "OK ("'
+          script: bash -c 'set -o pipefail; PAGE_SIZE=$(adb shell getconf PAGE_SIZE | tr -d "\r"); echo "Emulator PAGE_SIZE=$PAGE_SIZE"; test "$PAGE_SIZE" = "16384" || exit 1; APP_APK=$(find apks -path "*github/debug/*" -name "*x86_64*.apk" | head -n 1); TEST_APK=$(find apks -path "*androidTest*" -name "*.apk" | head -n 1); test -n "$APP_APK" && test -n "$TEST_APK" || exit 1; echo "Installing $APP_APK and $TEST_APK"; adb install -r "$APP_APK" || exit 1; adb install -r "$TEST_APK" || exit 1; adb logcat -c; OUT=$(adb shell am instrument -w com.nullkey.vault.test/androidx.test.runner.AndroidJUnitRunner | tr -d "\r"); echo "$OUT"; if ! echo "$OUT" | grep -q "OK ("; then echo "=== LOGCAT CRASH BUFFER ==="; adb logcat -d -b crash; echo "=== LOGCAT ERRORS ==="; adb logcat -d "*:E" | tail -n 150; echo "=== APP PANIC LOGS ==="; adb shell "run-as com.nullkey.vault sh -c \"ls -la files/logs && cat files/logs/*\"" 2>/dev/null || true; exit 1; fi'
 
   mobile-release-manifest:
     name: Release Tag APKs & SHA-256 Manifest (mobile-v*)
