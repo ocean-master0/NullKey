@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13+ Material You themed icon silhouette (split hexagon ring + center keyhole). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="10.48"
+        android:translateY="11.16"
+        android:scaleX="0.34"
+        android:scaleY="0.34">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M123.50,211.40 L51.79,170.00 L51.79,82.00 L123.50,40.60 Z M123.50,181.40 L77.77,155.00 L77.77,97.00 L123.50,70.60 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M132.50,40.60 L204.21,82.00 L204.21,170.00 L132.50,211.40 Z M132.50,70.60 L178.23,97.00 L178.23,155.00 L132.50,181.40 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M115.47,119.25 A15,15 0 1,1 140.53,119.25 L143.00,158.00 L113.00,158.00 Z" />
+    </group>
+</vector>

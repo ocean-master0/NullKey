@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exact NullKey Desktop rounded-tile logo for in-app Onboarding & Unlock branding. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <path
+        android:pathData="M68.5,12.5 L187.5,12.5 A56,56 0 0,1 243.5,68.5 L243.5,187.5 A56,56 0 0,1 187.5,243.5 L68.5,243.5 A56,56 0 0,1 12.5,187.5 L12.5,68.5 A56,56 0 0,1 68.5,12.5 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#FF262B36">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="128"
+                android:startY="12.5"
+                android:endX="128"
+                android:endY="243.5">
+                <item android:offset="0" android:color="#FF1B1F29" />
+                <item android:offset="0.55" android:color="#FF13161D" />
+                <item android:offset="1" android:color="#FF101319" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M123.50,211.40 L51.79,170.00 L51.79,82.00 L123.50,40.60 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="87.6"
+                android:startY="40.6"
+                android:endX="87.6"
+                android:endY="211.4">
+                <item android:offset="0" android:color="#FF34D399" />
+                <item android:offset="0.5" android:color="#FF10B981" />
+                <item android:offset="1" android:color="#FF0B9468" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M132.50,40.60 L204.21,82.00 L204.21,170.00 L132.50,211.40 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="168.4"
+                android:startY="40.6"
+                android:endX="168.4"
+                android:endY="211.4">
+                <item android:offset="0" android:color="#FF14B882" />
+                <item android:offset="0.5" android:color="#FF0C9F70" />
+                <item android:offset="1" android:color="#FF087552" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M123.50,181.40 L77.77,155.00 L77.77,97.00 L123.50,70.60 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="100.6"
+                android:startY="70.6"
+                android:endX="100.6"
+                android:endY="181.4">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="1" android:color="#FFECEEF2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M132.50,70.60 L178.23,97.00 L178.23,155.00 L132.50,181.40 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="155.4"
+                android:startY="70.6"
+                android:endX="155.4"
+                android:endY="181.4">
+                <item android:offset="0" android:color="#FFD9DDE5" />
+                <item android:offset="1" android:color="#FFBFC5D0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#FF13161D"
+        android:pathData="M115.47,119.25 A15,15 0 1,1 140.53,119.25 L143.00,158.00 L113.00,158.00 Z" />
+</vector>

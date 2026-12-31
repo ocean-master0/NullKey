@@ -272,12 +272,13 @@ jobs:
           ! grep -q 'MANAGE_EXTERNAL_STORAGE' "$MERGED"
           ! grep -q 'SCHEDULE_EXACT_ALARM' "$MERGED"
 
-      - name: Upload debug & androidTest APKs for 16 KB emulator job
+      - name: Upload debug, release & androidTest APKs for 16 KB emulator job
         uses: actions/upload-artifact@v4
         with:
-          name: debug-apks-${{ github.sha }}
+          name: ci-apks-${{ github.sha }}
           path: |
             Mobile_app/android/app/build/outputs/apk/github/debug/*x86_64*.apk
+            Mobile_app/android/app/build/outputs/apk/github/release/*x86_64*.apk
             Mobile_app/android/app/build/outputs/apk/androidTest/github/debug/*.apk
           retention-days: 3
 
@@ -286,10 +287,10 @@ jobs:
     needs: android-ndk-and-apk
     runs-on: ubuntu-latest
     steps:
-      - name: Download debug & androidTest APKs
+      - name: Download debug, release & androidTest APKs
         uses: actions/download-artifact@v4
         with:
-          name: debug-apks-${{ github.sha }}
+          name: ci-apks-${{ github.sha }}
           path: apks
 
       - name: Enable KVM group permissions
@@ -298,7 +299,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Boot 16 KB page-size emulator & run NativeBridgeSmokeTest
+      - name: Boot 16 KB page-size emulator, run NativeBridgeSmokeTest & launch R8 release APK
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -307,7 +308,7 @@ jobs:
           profile: pixel_6
           ram-size: 4096M
           heap-size: 512M
-          script: bash -c 'set -o pipefail; PAGE_SIZE=$(adb shell getconf PAGE_SIZE | tr -d "\r"); echo "Emulator PAGE_SIZE=$PAGE_SIZE"; test "$PAGE_SIZE" = "16384" || exit 1; APP_APK=$(find apks -path "*github/debug/*" -name "*x86_64*.apk" | head -n 1); TEST_APK=$(find apks -path "*androidTest*" -name "*.apk" | head -n 1); test -n "$APP_APK" && test -n "$TEST_APK" || exit 1; echo "Installing $APP_APK and $TEST_APK"; adb install -r "$APP_APK" || exit 1; adb install -r "$TEST_APK" || exit 1; sleep 5; adb logcat -c; OUT=$(adb shell am instrument -w com.nullkey.vault.test/androidx.test.runner.AndroidJUnitRunner | tr -d "\r"); echo "$OUT"; if ! echo "$OUT" | grep -q "OK ("; then echo "=== LOGCAT CRASH BUFFER ==="; adb logcat -d -b crash; echo "=== LOGCAT NULLKEY/AM/LINKER ==="; adb logcat -d | grep -iE "nullkey|apm_mobile|uniffi|ActivityManager|AndroidRuntime|linker|dlopen|DEBUG|TestRunner|lowmemorykiller" | tail -n 150; echo "=== LOGCAT MEMINFO ==="; adb shell cat /proc/meminfo | head -n 10; echo "=== APP PANIC LOGS ==="; adb shell "run-as com.nullkey.vault sh -c \"ls -la files/logs && cat files/logs/*\"" 2>/dev/null || true; exit 1; fi'
+          script: bash -c 'set -o pipefail; PAGE_SIZE=$(adb shell getconf PAGE_SIZE | tr -d "\r"); echo "Emulator PAGE_SIZE=$PAGE_SIZE"; test "$PAGE_SIZE" = "16384" || exit 1; APP_APK=$(find apks -path "*github/debug/*" -name "*x86_64*.apk" | head -n 1); REL_APK=$(find apks -path "*github/release/*" -name "*x86_64*.apk" | head -n 1); TEST_APK=$(find apks -path "*androidTest*" -name "*.apk" | head -n 1); test -n "$APP_APK" && test -n "$REL_APK" && test -n "$TEST_APK" || exit 1; echo "Installing $APP_APK and $TEST_APK"; adb install -r "$APP_APK" || exit 1; adb install -r "$TEST_APK" || exit 1; sleep 5; adb logcat -c; OUT=$(adb shell am instrument -w com.nullkey.vault.test/androidx.test.runner.AndroidJUnitRunner | tr -d "\r"); echo "$OUT"; if ! echo "$OUT" | grep -q "OK ("; then echo "=== LOGCAT CRASH BUFFER (DEBUG TEST) ==="; adb logcat -d -b crash; echo "=== LOGCAT NULLKEY/AM/LINKER ==="; adb logcat -d | grep -iE "nullkey|apm_mobile|uniffi|ActivityManager|AndroidRuntime|linker|dlopen|DEBUG|TestRunner|lowmemorykiller" | tail -n 150; exit 1; fi; echo "=== R8 RELEASE APK COLD-START LAUNCH TEST ($REL_APK) ==="; adb uninstall com.nullkey.vault.test >/dev/null 2>&1 || true; adb uninstall com.nullkey.vault >/dev/null 2>&1 || true; adb install -r "$REL_APK" || exit 1; sleep 2; adb logcat -c; START_OUT=$(adb shell am start -W -n com.nullkey.vault/.MainActivity | tr -d "\r"); echo "$START_OUT"; sleep 6; PID=$(adb shell pidof com.nullkey.vault | tr -d "\r" || true); CRASH_OUT=$(adb logcat -d -b crash | tr -d "\r" || true); echo "Release PID=$PID"; if [ -z "$PID" ] || echo "$CRASH_OUT" | grep -qE "FATAL EXCEPTION|AndroidRuntime|SIGSEGV|SIGABRT|UnsatisfiedLinkError|NoClassDefFoundError|ClassNotFoundException|FieldOrder"; then echo "=== LOGCAT CRASH BUFFER (RELEASE) ==="; echo "$CRASH_OUT"; echo "=== LOGCAT DETAILS (RELEASE) ==="; adb logcat -d | grep -iE "nullkey|apm_mobile|uniffi|jna|Structure|FieldOrder|ActivityManager|AndroidRuntime|linker|dlopen|DEBUG|lowmemorykiller" | tail -n 200; exit 1; fi; echo "=== RELEASE LAUNCH PASSED (PID=$PID, zero crashes) ==="; adb shell dumpsys activity activities | grep -iE "topResumedActivity|mResumedActivity" | head -n 5 || true'
 
   mobile-release-manifest:
     name: Release Tag APKs & SHA-256 Manifest (mobile-v*)
