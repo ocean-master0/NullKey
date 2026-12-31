@@ -290,42 +290,44 @@ pub async fn sync_p2p_start_session(
     let (profile_id, server_signing, db, dek, pepper_key, snap_arc, cancel) = {
         let mut st = state.0.write().await;
         st.touch_activity();
-        let sess = st.require_session()?;
-        if sess.is_duress {
-            return Err(IpcError::new(
-                "SYNC_UNAVAILABLE",
-                "Local P2P pairing is unavailable in this session.",
-            ));
-        }
-        // Cancel any previous listener cleanly before starting a new QR session.
+        let (server_signing, db, dek, pepper_arr) = {
+            let sess = st.require_session()?;
+            if sess.is_duress {
+                return Err(IpcError::new(
+                    "SYNC_UNAVAILABLE",
+                    "Local P2P pairing is unavailable in this session.",
+                ));
+            }
+            let cloned_keys = sess
+                .keys()
+                .clone_keys()
+                .map_err(|e| IpcError::new("CRYPTO_ERROR", e.to_string()))?;
+            let signing_raw = cloned_keys.signing_keypair.to_secret_bytes();
+            let server_signing = HybridSigningKeypair::from_secret_bytes(&signing_raw)
+                .map_err(|e| IpcError::new("CRYPTO_ERROR", e.to_string()))?;
+
+            let mut pepper_arr = Zeroizing::new([0u8; 32]);
+            let p_bytes = sess.pepper();
+            if p_bytes.len() != 32 {
+                return Err(IpcError::new(
+                    "INVALID_PEPPER",
+                    "Desktop pepper.key must be 32 bytes for LAN QR pairing.",
+                ));
+            }
+            pepper_arr.copy_from_slice(p_bytes);
+            (server_signing, sess.db.clone(), *sess.dek(), pepper_arr)
+        };
+        // Cancel any previous listener cleanly only after validation succeeds.
         if let Some(prev) = st.p2p_sync_cancel.take() {
             prev.store(true, Ordering::Release);
         }
-        let cloned_keys = sess
-            .keys()
-            .clone_keys()
-            .map_err(|e| IpcError::new("CRYPTO_ERROR", e.to_string()))?;
-        let signing_raw = cloned_keys.signing_keypair.to_secret_bytes();
-        let server_signing = HybridSigningKeypair::from_secret_bytes(&signing_raw)
-            .map_err(|e| IpcError::new("CRYPTO_ERROR", e.to_string()))?;
-
-        let mut pepper_arr = Zeroizing::new([0u8; 32]);
-        let p_bytes = sess.pepper();
-        if p_bytes.len() != 32 {
-            return Err(IpcError::new(
-                "INVALID_PEPPER",
-                "Desktop pepper.key must be 32 bytes for LAN QR pairing.",
-            ));
-        }
-        pepper_arr.copy_from_slice(p_bytes);
-
         let cancel = Arc::new(AtomicBool::new(false));
         st.p2p_sync_cancel = Some(Arc::clone(&cancel));
         (
             st.active_profile_id.clone(),
             server_signing,
-            sess.db.clone(),
-            *sess.dek(),
+            db,
+            dek,
             pepper_arr,
             Arc::clone(&st.p2p_sync_state),
             cancel,
