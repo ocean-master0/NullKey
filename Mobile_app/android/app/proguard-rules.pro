@@ -10,3 +10,9 @@
 -keep class com.nullkey.vault.NullKeyApp {
     native <methods>;
 }
+
+# Desktop AWT references inside com.sun.jna.Native$AWT are never executed on Android
+-dontwarn java.awt.Component
+-dontwarn java.awt.GraphicsEnvironment
+-dontwarn java.awt.HeadlessException
+-dontwarn java.awt.Window
