@@ -194,7 +194,7 @@ pub struct AppState {
     /// Safes currently executing a manifest-mutating write (prevents concurrent manifest races without blocking reads).
     pub safe_write_busy: HashSet<String>,
     pub p2p_sync_cancel: Option<Arc<AtomicBool>>,
-    pub p2p_sync_state: Arc<Mutex<crate::commands::sync_p2p::P2pSessionSnapshot>>,
+    pub p2p_sync_state: Arc<std::sync::Mutex<crate::commands::sync_p2p::P2pSessionSnapshot>>,
 }
 
 pub type SharedState = Arc<RwLock<AppState>>;
@@ -359,7 +359,7 @@ impl AppState {
             safe_cancel_flags: HashMap::new(),
             safe_write_busy: HashSet::new(),
             p2p_sync_cancel: None,
-            p2p_sync_state: Arc::new(Mutex::new(
+            p2p_sync_state: Arc::new(std::sync::Mutex::new(
                 crate::commands::sync_p2p::P2pSessionSnapshot::idle(),
             )),
         }
