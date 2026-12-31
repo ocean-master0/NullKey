@@ -392,7 +392,13 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle -p Mobile_app/android assembleGithubRelease assembleFdroidRelease
+          VER_NAME="${GITHUB_REF_NAME#mobile-v}"
+          IFS='.' read -r V_MAJ V_MIN V_PAT _ <<< "${VER_NAME%%-*}"
+          VER_CODE=$(( 10#${V_MAJ:-1} * 10000 + 10#${V_MIN:-0} * 100 + 10#${V_PAT:-0} ))
+          echo "Building release versionName=$VER_NAME versionCode=$VER_CODE"
+          gradle -p Mobile_app/android \
+            -PversionName="$VER_NAME" -PversionCode="$VER_CODE" \
+            assembleGithubRelease assembleFdroidRelease
           mkdir -p dist-mobile
           cp Mobile_app/android/app/build/outputs/apk/github/release/*.apk dist-mobile/
           cp Mobile_app/android/app/build/outputs/apk/fdroid/release/*.apk dist-mobile/
