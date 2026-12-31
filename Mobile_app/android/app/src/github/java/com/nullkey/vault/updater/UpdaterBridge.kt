@@ -11,7 +11,7 @@ import uniffi.apm_mobile_ffi.UpdateVerifyResult
  */
 object UpdaterBridge {
     const val SUPPORTS_UPDATE_CHECK: Boolean = true
-    const val PINNED_RELEASE_ED25519_PUBKEY_B64: String = ""
+    const val PINNED_RELEASE_ED25519_PUBKEY_B64: String = "gaVXrqth9lW5JflXvlJbITrmA7VXDNf187CsOCydSDc="
 
     fun verifySignedManifest(
         engine: MobileVaultEngine,
