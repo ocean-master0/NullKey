@@ -1,0 +1,5 @@
+[bindings.kotlin]
+android = true
+android_cleaner = false
+# Avoid java.lang.ref.Cleaner (API 33+) so minSdk 29 builds pass Lint and use UniffiJnaCleaner cleanly.
+java_8_compatible = true

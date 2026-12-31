@@ -1,5 +1,6 @@
 package com.nullkey.vault.tiles
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -11,6 +12,7 @@ import com.nullkey.vault.GeneratorQuickActivity
  * Uses API 34+ `startActivityAndCollapse(PendingIntent)` (`FLAG_IMMUTABLE`).
  */
 class GeneratorTileService : TileService() {
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val intent = Intent(this, GeneratorQuickActivity::class.java).apply {
