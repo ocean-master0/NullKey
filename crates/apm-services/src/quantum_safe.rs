@@ -235,6 +235,210 @@ pub struct SafeHeader {
     /// When `true`, password slot AEAD AAD binds `mode`, `kdf_params_json`, and PQ slot hashes (`P1-01`).
     #[serde(default)]
     pub pwd_slot_binds_mode: bool,
+    /// `3` enables canonical length-prefixed `header_pwd_aad_v3` binding all header fields (`Phase 5A`).
+    #[serde(default)]
+    pub pwd_aad_version: u8,
+}
+
+/// Platform-agnostic random-access storage boundary for Quantum Safe (`.nksafe`).
+/// Allows Android SAF / USB-C OTG FD-backed adapters without coupling core crypto to POSIX paths.
+pub trait SafeStorage: Send + Sync {
+    fn exists(&self, rel_path: &str) -> bool;
+    fn read_all(&self, rel_path: &str) -> Result<Vec<u8>>;
+    fn read_exact_at(&self, rel_path: &str, offset: u64, len: usize) -> Result<Vec<u8>>;
+    fn write_atomic(&self, rel_path: &str, bytes: &[u8]) -> Result<()>;
+}
+
+/// Default POSIX/local-filesystem implementation of [`SafeStorage`].
+#[derive(Debug, Clone)]
+pub struct LocalFsSafeStorage {
+    root_dir: PathBuf,
+}
+
+impl LocalFsSafeStorage {
+    pub fn new(root_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            root_dir: root_dir.into(),
+        }
+    }
+
+    fn resolve_safe(&self, rel_path: &str) -> Result<PathBuf> {
+        let trimmed = rel_path.trim().trim_start_matches(['/', '\\']);
+        if trimmed.is_empty()
+            || trimmed.contains('\0')
+            || Path::new(trimmed).components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return Err(ServiceError::Export(format!(
+                "Blocked unsafe SafeStorage relative path: '{rel_path}'"
+            )));
+        }
+        Ok(self.root_dir.join(trimmed))
+    }
+}
+
+impl SafeStorage for LocalFsSafeStorage {
+    fn exists(&self, rel_path: &str) -> bool {
+        self.resolve_safe(rel_path).is_ok_and(|p| p.exists())
+    }
+
+    fn read_all(&self, rel_path: &str) -> Result<Vec<u8>> {
+        let path = self.resolve_safe(rel_path)?;
+        Ok(fs::read(long_path(&path))?)
+    }
+
+    fn read_exact_at(&self, rel_path: &str, offset: u64, len: usize) -> Result<Vec<u8>> {
+        let path = self.resolve_safe(rel_path)?;
+        let mut f = File::open(long_path(&path))?;
+        f.seek(SeekFrom::Start(offset))?;
+        let mut buf = vec![0u8; len];
+        f.read_exact(&mut buf)?;
+        Ok(buf)
+    }
+
+    fn write_atomic(&self, rel_path: &str, bytes: &[u8]) -> Result<()> {
+        let path = self.resolve_safe(rel_path)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(long_path(parent))?;
+        }
+        write_atomic_bytes(&self.root_dir, &path, bytes)
+    }
+}
+
+/// Random-access `SafeStorage` backed by pre-opened OS file descriptors (`ParcelFileDescriptor`
+/// on Android USB-C OTG / SD SAF trees via `pread`, zero POSIX directory path assumption).
+pub struct FdSafeStorage {
+    files: Mutex<HashMap<String, Arc<File>>>,
+}
+
+impl Default for FdSafeStorage {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FdSafeStorage {
+    pub fn new() -> Self {
+        Self {
+            files: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Normalize a relative Safe path (`blobs/<uuid>.nkblob`) and block traversal.
+    pub fn normalize_rel_path(rel_path: &str) -> Result<String> {
+        let trimmed = rel_path.trim().trim_start_matches(['/', '\\']);
+        if trimmed.is_empty()
+            || trimmed.contains('\0')
+            || Path::new(trimmed).components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return Err(ServiceError::Export(format!(
+                "Blocked unsafe FdSafeStorage relative path: '{rel_path}'"
+            )));
+        }
+        Ok(trimmed.replace('\\', "/"))
+    }
+
+    pub fn insert_file(&self, rel_path: &str, file: File) -> Result<()> {
+        let key = Self::normalize_rel_path(rel_path)?;
+        let mut guard = self
+            .files
+            .lock()
+            .map_err(|_| ServiceError::Export("FdSafeStorage lock poisoned".into()))?;
+        guard.insert(key, Arc::new(file));
+        Ok(())
+    }
+
+    /// Wrap a raw Unix FD (detached from Android `ParcelFileDescriptor.detachFd()`).
+    ///
+    /// # Safety
+    /// Caller transfers unique ownership of an open, seekable file descriptor.
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
+    pub unsafe fn insert_raw_fd(
+        &self,
+        rel_path: &str,
+        raw_fd: std::os::unix::io::RawFd,
+    ) -> Result<()> {
+        use std::os::unix::io::FromRawFd;
+        let file = unsafe { File::from_raw_fd(raw_fd) };
+        self.insert_file(rel_path, file)
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.files.lock() {
+            guard.clear();
+        }
+    }
+
+    fn get_file(&self, rel_path: &str) -> Result<Arc<File>> {
+        let key = Self::normalize_rel_path(rel_path)?;
+        let guard = self
+            .files
+            .lock()
+            .map_err(|_| ServiceError::Export("FdSafeStorage lock poisoned".into()))?;
+        guard
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| ServiceError::Export(format!("FD not registered for '{key}'")))
+    }
+}
+
+impl SafeStorage for FdSafeStorage {
+    fn exists(&self, rel_path: &str) -> bool {
+        Self::normalize_rel_path(rel_path).is_ok_and(|k| {
+            self.files
+                .lock()
+                .map(|g| g.contains_key(&k))
+                .unwrap_or(false)
+        })
+    }
+
+    fn read_all(&self, rel_path: &str) -> Result<Vec<u8>> {
+        let file = self.get_file(rel_path)?;
+        let len = file.metadata()?.len();
+        if len > 128 * 1024 * 1024 {
+            return Err(ServiceError::Export(
+                "FdSafeStorage read_all exceeded 128 MiB cap".into(),
+            ));
+        }
+        self.read_exact_at(rel_path, 0, len as usize)
+    }
+
+    fn read_exact_at(&self, rel_path: &str, offset: u64, len: usize) -> Result<Vec<u8>> {
+        let file = self.get_file(rel_path)?;
+        let mut buf = vec![0u8; len];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            file.read_exact_at(&mut buf, offset)?;
+        }
+        #[cfg(not(unix))]
+        {
+            let mut f = file.try_clone()?;
+            f.seek(SeekFrom::Start(offset))?;
+            f.read_exact(&mut buf)?;
+        }
+        Ok(buf)
+    }
+
+    fn write_atomic(&self, _rel_path: &str, _bytes: &[u8]) -> Result<()> {
+        Err(ServiceError::Export(
+            "FdSafeStorage is read-only; stage mutations via SAF write-once temp document".into(),
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -484,6 +688,36 @@ fn header_pwd_aad_v2(
     format!("nksafe:v2:pwd_smk:{safe_id}:{mode_str}:{digest}")
 }
 
+/// Canonical length-prefixed `header_pwd_aad_v3` (`Phase 5A` spec): binds every header field.
+#[allow(clippy::too_many_arguments)]
+pub fn header_pwd_aad_v3(
+    format_version: u32,
+    mode: SafeProtectionMode,
+    pad_small_files: bool,
+    created_at_unix: i64,
+    kdf_params_json: &str,
+    wrapped_smk_pq_b64: Option<&str>,
+    mldsa65_vk_b64: Option<&str>,
+    ed25519_vk_b64: Option<&str>,
+) -> Vec<u8> {
+    let mode_str = match mode {
+        SafeProtectionMode::PortablePassword => "portable_password",
+        SafeProtectionMode::DualLock => "dual_lock",
+        SafeProtectionMode::VaultBound => "vault_bound",
+    };
+    let mut buf = Vec::with_capacity(256 + kdf_params_json.len());
+    apm_crypto::pqc::push_length_prefixed(&mut buf, b"nk-qsafe-hdr-v3");
+    apm_crypto::pqc::push_length_prefixed(&mut buf, &format_version.to_be_bytes());
+    apm_crypto::pqc::push_length_prefixed(&mut buf, mode_str.as_bytes());
+    apm_crypto::pqc::push_length_prefixed(&mut buf, &[u8::from(pad_small_files)]);
+    apm_crypto::pqc::push_length_prefixed(&mut buf, &created_at_unix.to_be_bytes());
+    apm_crypto::pqc::push_length_prefixed(&mut buf, kdf_params_json.as_bytes());
+    apm_crypto::pqc::push_length_prefixed(&mut buf, wrapped_smk_pq_b64.unwrap_or("").as_bytes());
+    apm_crypto::pqc::push_length_prefixed(&mut buf, mldsa65_vk_b64.unwrap_or("").as_bytes());
+    apm_crypto::pqc::push_length_prefixed(&mut buf, ed25519_vk_b64.unwrap_or("").as_bytes());
+    buf
+}
+
 pub fn read_safe_header(root_dir: &Path) -> Result<SafeHeader> {
     let hdr_path = root_dir.join(SAFE_HEADER_FILE);
     let raw = fs::read_to_string(&hdr_path).map_err(|e| {
@@ -563,6 +797,14 @@ fn open_and_verify_manifest(
     let raw = fs::read(&path).map_err(|e| {
         ServiceError::Export(format!("Safe manifest missing ({}): {e}", path.display()))
     })?;
+    open_and_verify_manifest_bytes(&raw, hdr, smk)
+}
+
+fn open_and_verify_manifest_bytes(
+    raw: &[u8],
+    hdr: &SafeHeader,
+    smk: &[u8; 32],
+) -> Result<(SafeManifest, String)> {
     if raw.len() < 9 {
         return Err(ServiceError::Export("Safe manifest truncated.".into()));
     }
@@ -708,17 +950,19 @@ pub fn create_safe(
         _ => unreachable!("checked above"),
     };
 
-    let pwd_aad = header_pwd_aad_v2(
-        &safe_id,
+    let now = unix_now();
+    let pwd_aad = header_pwd_aad_v3(
+        SAFE_FORMAT_VERSION,
         mode,
+        pad_small_files,
+        now,
         &kdf_params_json,
         wrapped_pq.as_deref(),
         mldsa_vk.as_deref(),
         ed_vk.as_deref(),
     );
-    let wrapped_pwd = xchacha_encrypt(&pwd_kek, &*smk, pwd_aad.as_bytes())?;
+    let wrapped_pwd = xchacha_encrypt(&pwd_kek, &*smk, &pwd_aad)?;
 
-    let now = unix_now();
     let header = SafeHeader {
         format_version: SAFE_FORMAT_VERSION,
         safe_id: safe_id.clone(),
@@ -732,6 +976,7 @@ pub fn create_safe(
         mldsa65_vk_b64: mldsa_vk,
         ed25519_vk_b64: ed_vk,
         pwd_slot_binds_mode: true,
+        pwd_aad_version: 3,
     };
 
     let hdr_bytes =
@@ -803,7 +1048,18 @@ pub fn unlock_safe(
     let wrapped_pwd = STANDARD
         .decode(&hdr.wrapped_smk_password_b64)
         .map_err(|_| ServiceError::Export("Corrupt password key slot in Safe header.".into()))?;
-    let pwd_aad = if hdr.pwd_slot_binds_mode {
+    let pwd_aad_bytes: Vec<u8> = if hdr.pwd_aad_version >= 3 {
+        header_pwd_aad_v3(
+            hdr.format_version,
+            hdr.mode,
+            hdr.pad_small_files,
+            hdr.created_at_unix,
+            &hdr.kdf_params_json,
+            hdr.wrapped_smk_pq_b64.as_deref(),
+            hdr.mldsa65_vk_b64.as_deref(),
+            hdr.ed25519_vk_b64.as_deref(),
+        )
+    } else if hdr.pwd_slot_binds_mode {
         header_pwd_aad_v2(
             &hdr.safe_id,
             hdr.mode,
@@ -812,10 +1068,11 @@ pub fn unlock_safe(
             hdr.mldsa65_vk_b64.as_deref(),
             hdr.ed25519_vk_b64.as_deref(),
         )
+        .into_bytes()
     } else {
-        header_pwd_aad(&hdr.safe_id)
+        header_pwd_aad(&hdr.safe_id).into_bytes()
     };
-    let smk_vec = xchacha_decrypt(&pwd_kek, &wrapped_pwd, pwd_aad.as_bytes())
+    let smk_vec = xchacha_decrypt(&pwd_kek, &wrapped_pwd, &pwd_aad_bytes)
         .map_err(|_| ServiceError::Export("Incorrect Safe password or header tampered.".into()))?;
     let smk_arr: [u8; 32] = smk_vec
         .as_slice()
@@ -891,6 +1148,178 @@ pub fn unlock_safe(
         },
         warning,
     ))
+}
+
+/// Fail-closed mobile/strict unlock enforcing an upper Argon2id RAM limit (`max_kdf_m_cost_kib`)
+/// and hard-rejecting manifest rollback or divergent same-sequence forks against `qsafe_anchors`.
+pub fn unlock_safe_strict(
+    root_dir: &Path,
+    safe_password: &str,
+    vault_kem: Option<&HybridKemKeypair>,
+    vault_signer: Option<&HybridSigningKeypair>,
+    anchor: Option<&SafeAnchor>,
+    max_kdf_m_cost_kib: u32,
+) -> Result<UnlockedSafe> {
+    let hdr = read_safe_header(root_dir)?;
+    let kdf_params: Argon2ParamsConfig = serde_json::from_str(&hdr.kdf_params_json)
+        .map_err(|e| ServiceError::Export(format!("Invalid Safe KDF params: {e}")))?;
+    if kdf_params.m_cost_kib > max_kdf_m_cost_kib {
+        return Err(ServiceError::Export(format!(
+            "Safe KDF requires {} KiB RAM (exceeds mobile safety limit {} KiB).",
+            kdf_params.m_cost_kib, max_kdf_m_cost_kib
+        )));
+    }
+    let (safe, warning) = unlock_safe(root_dir, safe_password, vault_kem, vault_signer, anchor)?;
+    if let Some(msg) = warning {
+        return Err(ServiceError::Export(format!(
+            "Safe locked (fail-closed anti-rollback/fork): {msg}"
+        )));
+    }
+    Ok(safe)
+}
+
+/// Fail-closed unlock strictly through a [`SafeStorage`] backend (e.g. Android USB-C OTG / SD SAF
+/// `FdSafeStorage` backed by `ParcelFileDescriptor` + `pread`), avoiding POSIX directory paths.
+pub fn unlock_safe_with_storage<S: SafeStorage>(
+    storage: &S,
+    root_label: &Path,
+    safe_password: &str,
+    vault_kem: Option<&HybridKemKeypair>,
+    vault_signer: Option<&HybridSigningKeypair>,
+    anchor: Option<&SafeAnchor>,
+    max_kdf_m_cost_kib: u32,
+) -> Result<UnlockedSafe> {
+    let hdr_bytes = storage.read_all(SAFE_HEADER_FILE)?;
+    let hdr: SafeHeader = serde_json::from_slice(&hdr_bytes)
+        .map_err(|e| ServiceError::Export(format!("Corrupt Safe header JSON: {e}")))?;
+    let kdf_params: Argon2ParamsConfig = serde_json::from_str(&hdr.kdf_params_json)
+        .map_err(|e| ServiceError::Export(format!("Invalid Safe KDF params: {e}")))?;
+    if kdf_params.m_cost_kib > max_kdf_m_cost_kib {
+        return Err(ServiceError::Export(format!(
+            "Safe KDF requires {} KiB RAM (exceeds mobile safety limit {} KiB).",
+            kdf_params.m_cost_kib, max_kdf_m_cost_kib
+        )));
+    }
+    validate_argon2_bounds(kdf_params.m_cost_kib, kdf_params.t_cost, kdf_params.p_cost)?;
+    if hdr.mode == SafeProtectionMode::PortablePassword
+        && (hdr.wrapped_smk_pq_b64.is_some()
+            || hdr.mldsa65_vk_b64.is_some()
+            || hdr.ed25519_vk_b64.is_some())
+    {
+        return Err(ServiceError::Export(
+            "Safe mode downgrade tampering detected (PQ keys present in portable mode).".into(),
+        ));
+    }
+    let salt = kdf_params.decoded_salt()?;
+    let pwd_kek = derive_master_kek(
+        safe_password,
+        &salt,
+        hdr.safe_id.as_bytes(),
+        kdf_params.m_cost_kib,
+        kdf_params.t_cost,
+        kdf_params.p_cost,
+    )?;
+    let wrapped_pwd = STANDARD
+        .decode(&hdr.wrapped_smk_password_b64)
+        .map_err(|_| ServiceError::Export("Corrupt password key slot in Safe header.".into()))?;
+    let pwd_aad_bytes: Vec<u8> = if hdr.pwd_aad_version >= 3 {
+        header_pwd_aad_v3(
+            hdr.format_version,
+            hdr.mode,
+            hdr.pad_small_files,
+            hdr.created_at_unix,
+            &hdr.kdf_params_json,
+            hdr.wrapped_smk_pq_b64.as_deref(),
+            hdr.mldsa65_vk_b64.as_deref(),
+            hdr.ed25519_vk_b64.as_deref(),
+        )
+    } else if hdr.pwd_slot_binds_mode {
+        header_pwd_aad_v2(
+            &hdr.safe_id,
+            hdr.mode,
+            &hdr.kdf_params_json,
+            hdr.wrapped_smk_pq_b64.as_deref(),
+            hdr.mldsa65_vk_b64.as_deref(),
+            hdr.ed25519_vk_b64.as_deref(),
+        )
+        .into_bytes()
+    } else {
+        header_pwd_aad(&hdr.safe_id).into_bytes()
+    };
+    let smk_vec = xchacha_decrypt(&pwd_kek, &wrapped_pwd, &pwd_aad_bytes)
+        .map_err(|_| ServiceError::Export("Incorrect Safe password or header tampered.".into()))?;
+    let smk_arr: [u8; 32] = smk_vec
+        .as_slice()
+        .try_into()
+        .map_err(|_| ServiceError::Export("Invalid Safe master key length.".into()))?;
+    let smk = Zeroizing::new(smk_arr);
+
+    let signer_clone = if hdr.mode != SafeProtectionMode::PortablePassword {
+        let kem = vault_kem.ok_or_else(|| {
+            ServiceError::Export("This Safe requires the unlocked NullKey Vault PQ keys.".into())
+        })?;
+        let signer = vault_signer.ok_or_else(|| {
+            ServiceError::Export("This Safe requires the unlocked NullKey signing key.".into())
+        })?;
+        let env_b64 = hdr
+            .wrapped_smk_pq_b64
+            .as_deref()
+            .ok_or_else(|| ServiceError::Export("Safe PQ envelope missing.".into()))?;
+        let env_bytes = STANDARD
+            .decode(env_b64)
+            .map_err(|_| ServiceError::Export("Corrupt PQ envelope base64.".into()))?;
+        let pq_smk = open_pq_envelope(
+            &env_bytes,
+            header_pq_aad(&hdr.safe_id).as_bytes(),
+            kem,
+            signer.verifying_key(),
+        )
+        .map_err(|_| {
+            ServiceError::Export(
+                "Vault PQ key does not match this Safe (belongs to another vault or tampered)."
+                    .into(),
+            )
+        })?;
+        if !constant_time_eq(pq_smk.as_slice(), smk.as_slice()) {
+            return Err(ServiceError::Export(
+                "Dual-Lock integrity mismatch between password and PQ key slots.".into(),
+            ));
+        }
+        let sig_bytes = signer.to_secret_bytes();
+        Some(HybridSigningKeypair::from_secret_bytes(&sig_bytes)?)
+    } else {
+        None
+    };
+
+    let manifest_raw = storage.read_all(SAFE_MANIFEST_FILE)?;
+    let (manifest, manifest_sha256) = open_and_verify_manifest_bytes(&manifest_raw, &hdr, &smk)?;
+
+    if let Some(anc) = anchor
+        && anc.safe_id == hdr.safe_id
+    {
+        if manifest.manifest_seq < anc.manifest_seq {
+            return Err(ServiceError::Export(format!(
+                "Safe locked (fail-closed anti-rollback): manifest seq {} < anchor {}",
+                manifest.manifest_seq, anc.manifest_seq
+            )));
+        }
+        if manifest.manifest_seq == anc.manifest_seq && manifest_sha256 != anc.manifest_sha256 {
+            return Err(ServiceError::Export(
+                "Safe locked (fail-closed fork): manifest SHA-256 differs from Vault anchor."
+                    .into(),
+            ));
+        }
+    }
+
+    Ok(UnlockedSafe {
+        safe_id: hdr.safe_id.clone(),
+        root_dir: root_label.to_path_buf(),
+        header: hdr,
+        manifest,
+        smk,
+        manifest_sha256,
+        signing_keypair: signer_clone,
+    })
 }
 
 fn read_full_or_eof(reader: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -1450,8 +1879,10 @@ pub fn encrypt_paths_into_safe(
     })
 }
 
-/// O(1) random-access byte-range reader for `nksafe://` streaming video/audio/PDF/image previews.
-pub fn read_entry_range(
+/// O(1) random-access byte-range reader routed through [`SafeStorage`] (used by Android Media3,
+/// `openProxyFileDescriptor` PDF, and Coil 3 with zero plaintext temp files on disk).
+pub fn read_entry_range_with_storage(
+    storage: &dyn SafeStorage,
     safe: &UnlockedSafe,
     entry_id: &str,
     start: u64,
@@ -1473,11 +1904,13 @@ pub fn read_entry_range(
     }
     let clamped_end = end_inclusive.min(entry.plain_size - 1);
     let total_want = (clamped_end - start + 1) as usize;
+    let blob_name = entry
+        .blob_name
+        .as_deref()
+        .ok_or_else(|| ServiceError::Export("Safe file entry missing blob_name.".into()))?;
+    let rel_blob = format!("{SAFE_BLOBS_DIR}/{blob_name}");
 
-    let blob_path = safe.blob_path(entry)?;
-    let mut file = File::open(&blob_path)?;
-    let mut hdr_buf = [0u8; NKFILE2_HEADER_LEN];
-    file.read_exact(&mut hdr_buf)?;
+    let hdr_buf = storage.read_exact_at(&rel_blob, 0, NKFILE2_HEADER_LEN)?;
     let header = NkFile2Header::decode(&hdr_buf)?;
     let file_key = derive_safe_file_key(&safe.smk, &safe.safe_id, entry_id)?;
 
@@ -1493,9 +1926,7 @@ pub fn read_entry_range(
         let ct_len = header
             .chunk_cipher_len(idx)
             .ok_or_else(|| ServiceError::Export("Cipher chunk overflow.".into()))?;
-        file.seek(SeekFrom::Start(disk_off))?;
-        let mut ct_buf = vec![0u8; ct_len];
-        file.read_exact(&mut ct_buf)?;
+        let ct_buf = storage.read_exact_at(&rel_blob, disk_off, ct_len)?;
         let pt = open_nkfile2_chunk(&file_key, &header, &safe.safe_id, entry_id, idx, &ct_buf)?;
 
         let chunk_global_start = idx * cs;
@@ -1507,6 +1938,17 @@ pub fn read_entry_range(
     }
 
     Ok(out)
+}
+
+/// O(1) random-access byte-range reader for `nksafe://` streaming video/audio/PDF/image previews.
+pub fn read_entry_range(
+    safe: &UnlockedSafe,
+    entry_id: &str,
+    start: u64,
+    end_inclusive: u64,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let storage = LocalFsSafeStorage::new(&safe.root_dir);
+    read_entry_range_with_storage(&storage, safe, entry_id, start, end_inclusive)
 }
 
 pub fn read_entry_text_preview(safe: &UnlockedSafe, entry_id: &str) -> Result<SafeTextPreview> {
@@ -1677,6 +2119,12 @@ pub fn export_safe_entries(
         .filter(|e| e.kind == SafeEntryKind::File)
         .cloned()
         .collect();
+    if let Some(protected) = files.iter().find(|f| f.no_copy) {
+        return Err(ServiceError::Export(format!(
+            "Export blocked: '{}' is marked no_copy (protected view only).",
+            protected.name
+        )));
+    }
     let folders: Vec<SafeEntry> = entries
         .iter()
         .filter(|e| e.kind == SafeEntryKind::Folder)
@@ -2604,6 +3052,154 @@ mod tests {
                 .join(SAFE_BLOBS_DIR)
                 .join(blob_name)
                 .exists()
+        );
+    }
+}
+
+#[cfg(test)]
+mod phase5a_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn header_pwd_aad_v3_is_length_prefixed_and_field_sensitive() {
+        let a = header_pwd_aad_v3(
+            1,
+            SafeProtectionMode::DualLock,
+            true,
+            1_700_000_000,
+            "{\"m\":32768}",
+            Some("pq"),
+            Some("ml"),
+            Some("ed"),
+        );
+        let b = header_pwd_aad_v3(
+            1,
+            SafeProtectionMode::DualLock,
+            true,
+            1_700_000_000,
+            "{\"m\":32768}",
+            Some("pq"),
+            Some("ml"),
+            Some("ed"),
+        );
+        let c = header_pwd_aad_v3(
+            1,
+            SafeProtectionMode::DualLock,
+            false,
+            1_700_000_000,
+            "{\"m\":32768}",
+            Some("pq"),
+            Some("ml"),
+            Some("ed"),
+        );
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn unlock_safe_strict_fails_closed_on_rollback_fork_and_no_copy_blocks_export() {
+        let safe_dir = TempDir::new().unwrap();
+        let src_dir = TempDir::new().unwrap();
+        let out_dir = TempDir::new().unwrap();
+        let sample = src_dir.path().join("secret.txt");
+        fs::write(&sample, b"quantum-safe-payload").unwrap();
+
+        let mut safe = create_safe(
+            safe_dir.path(),
+            "MobileSafe",
+            "Str0ng#SafePass99",
+            SafeProtectionMode::PortablePassword,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(safe.header.pwd_aad_version, 3);
+
+        let cancel = AtomicBool::new(false);
+        let enc = encrypt_paths_into_safe(
+            &mut safe,
+            None,
+            &[sample],
+            SourceDeleteMode::Keep,
+            &[],
+            None,
+            true, // no_copy = true
+            "op-1",
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(enc.added_files, 1);
+        let entry_id = safe.manifest.entries[0].id.clone();
+
+        // Storage trait random-access read works identically to LocalFs.
+        let storage = LocalFsSafeStorage::new(safe_dir.path());
+        let slice = read_entry_range_with_storage(&storage, &safe, &entry_id, 8, 11).unwrap();
+        assert_eq!(slice.as_slice(), b"safe");
+
+        // Rust-level no_copy enforcement rejects export.
+        assert!(
+            export_safe_entries(
+                &safe,
+                &[entry_id],
+                out_dir.path(),
+                ExportCollisionPolicy::Rename,
+                "exp-1",
+                &cancel,
+                |_| {},
+            )
+            .is_err()
+        );
+
+        // Matching anchor passes.
+        assert!(
+            unlock_safe_strict(
+                safe_dir.path(),
+                "Str0ng#SafePass99",
+                None,
+                None,
+                Some(&enc.anchor),
+                262_144,
+            )
+            .is_ok()
+        );
+
+        // Higher anchor seq triggers fail-closed rollback rejection.
+        let mut rolled = enc.anchor.clone();
+        rolled.manifest_seq += 5;
+        assert!(
+            unlock_safe_strict(
+                safe_dir.path(),
+                "Str0ng#SafePass99",
+                None,
+                None,
+                Some(&rolled),
+                262_144,
+            )
+            .is_err()
+        );
+
+        // Same seq with divergent SHA-256 triggers fail-closed fork rejection.
+        let mut forked = enc.anchor;
+        forked.manifest_sha256 = "0".repeat(64);
+        assert!(
+            unlock_safe_strict(
+                safe_dir.path(),
+                "Str0ng#SafePass99",
+                None,
+                None,
+                Some(&forked),
+                262_144,
+            )
+            .is_err()
+        );
+
+        // Tight mobile KDF cap rejects safe if header m_cost exceeds cap.
+        assert!(
+            unlock_safe_strict(safe_dir.path(), "Str0ng#SafePass99", None, None, None, 1024,)
+                .is_err()
         );
     }
 }

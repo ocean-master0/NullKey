@@ -11,12 +11,19 @@ use zeroize::Zeroizing;
 use crate::error::{CryptoError, Result};
 use crate::memlock::random_bytes;
 
-/// Default V2 Argon2id memory cost in KiB (64 MiB).
+/// Default V2 Argon2id memory cost in KiB (64 MiB — Desktop default).
 pub const ARGON2_M_COST_KIB: u32 = 65_536;
 /// Default V2 Argon2id time cost (iterations).
 pub const ARGON2_T_COST: u32 = 4;
 /// Default V2 Argon2id parallelism lanes.
 pub const ARGON2_P_COST: u32 = 4;
+
+/// Pinned mobile-created vault Argon2id defaults (32 MiB — iOS AutoFill extension Jetsam safe!).
+pub const ARGON2_MOBILE_M_COST_KIB: u32 = 32_768;
+pub const ARGON2_MOBILE_T_COST: u32 = 5;
+pub const ARGON2_MOBILE_P_COST: u32 = 2;
+pub const ARGON2_MOBILE_WARN_M_COST_KIB: u32 = 65_536;
+pub const ARGON2_MOBILE_MAX_M_COST_KIB: u32 = 262_144;
 
 /// Hard security & DoS bounds for untrusted deserialized Argon2id parameters (`BUG-007`).
 pub const ARGON2_MIN_M_COST_KIB: u32 = 8 * 1024;
@@ -59,7 +66,7 @@ pub struct Argon2ParamsConfig {
 }
 
 impl Argon2ParamsConfig {
-    /// Create a fresh config with a random 32-byte salt and hardened defaults.
+    /// Create a fresh config with a random 32-byte salt and hardened Desktop defaults.
     pub fn new_random() -> Result<Self> {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let salt = random_bytes::<32>()?;
@@ -67,6 +74,18 @@ impl Argon2ParamsConfig {
             m_cost_kib: ARGON2_M_COST_KIB,
             t_cost: ARGON2_T_COST,
             p_cost: ARGON2_P_COST,
+            salt_b64: STANDARD.encode(salt),
+        })
+    }
+
+    /// Create a fresh config with mobile-tuned defaults (`32 MiB, t=5, p=2`) for iOS/Android safety.
+    pub fn new_mobile_random() -> Result<Self> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let salt = random_bytes::<32>()?;
+        Ok(Self {
+            m_cost_kib: ARGON2_MOBILE_M_COST_KIB,
+            t_cost: ARGON2_MOBILE_T_COST,
+            p_cost: ARGON2_MOBILE_P_COST,
             salt_b64: STANDARD.encode(salt),
         })
     }

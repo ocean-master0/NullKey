@@ -7,31 +7,48 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-default = []
-ai-cuda = ["candle-core/cuda", "candle-transformers/cuda"]
+# Keep desktop-full as default so existing Desktop CI (`cargo test --workspace`)
+# continues compiling and executing every desktop integration/unit test suite.
+# Mobile crates (`crates/apm-mobile-ffi`) MUST pass:
+# `default-features = false, features = ["mobile"]`.
+default = ["desktop-full"]
+mobile = []
+desktop-full = [
+    "dep:axum",
+    "dep:candle-core",
+    "dep:candle-transformers",
+    "dep:lopdf",
+    "dep:rsa",
+    "dep:tokenizers",
+    "dep:tokio-util",
+    "dep:wasm-share",
+    "dep:zip",
+    "reqwest/native-tls",
+]
+ai-cuda = ["desktop-full", "candle-core/cuda", "candle-transformers/cuda"]
 
 [dependencies]
 apm-crypto = { path = "../apm-crypto" }
 apm-core = { path = "../apm-core" }
-wasm-share = { path = "../wasm-share" }
+wasm-share = { path = "../wasm-share", optional = true }
 
-axum = "0.8.9"
+axum = { version = "0.8.9", optional = true }
 base64 = "0.23.1"
-candle-core = "0.11.1"
-candle-transformers = "0.11.1"
+candle-core = { version = "0.11.1", optional = true }
+candle-transformers = { version = "0.11.1", optional = true }
 chrono = "0.4.46"
 csv = "1.4.0"
 ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
 hex = "0.4.3"
 idna = "1.1.0"
-lopdf = "0.48.0"
+lopdf = { version = "0.48.0", optional = true }
 png = "0.18.1"
 psl = "2.1"
 qrcode = { version = "0.15.0", default-features = false }
 quick-xml = "0.42.0"
 regex = "1.13.2"
-reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "rustls-no-provider", "charset", "http2", "json", "query", "form", "stream"] }
-rsa = { version = "0.10.0", features = ["pkcs5", "pkcs1v15"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "charset", "http2", "json", "query", "form", "stream"] }
+rsa = { version = "0.10.0", features = ["pkcs5", "pkcs1v15"], optional = true }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = "1.16.0"
 serde = { version = "1.0", features = ["derive"] }
@@ -39,15 +56,15 @@ serde_json = "1.0"
 sha1 = "0.11.0"
 sha2 = "0.11.3"
 thiserror = "2.0.21"
-tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "sync", "time"] }
-tokio-util = "0.7"
-tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7", optional = true }
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
 totp-rs = { version = "6.0.0", features = ["gen_secret", "otpauth", "zeroize"] }
 tracing = "0.1.44"
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
 zeroize = { version = "1.9.2", features = ["derive"] }
-zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"], optional = true }
 zstd = "0.14.5"
 
 [target.'cfg(windows)'.dependencies]

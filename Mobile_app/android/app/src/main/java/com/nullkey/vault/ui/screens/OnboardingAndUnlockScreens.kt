@@ -1,0 +1,404 @@
+package com.nullkey.vault.ui.screens
+
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import com.nullkey.vault.AppContainer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.apm_mobile_ffi.MobileException
+
+/**
+ * `SCR-01` Welcome / Onboarding: Create New Vault (with zero-backdoor acknowledgment,
+ * `allowBackup="false"`, and GitHub ↔ F-Droid signing-key note) or jump to Desktop QR Pair.
+ */
+@Composable
+fun OnboardingScreen(
+    container: AppContainer,
+    onUnlocked: (ULong) -> Unit,
+    onOpenQrPair: () -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var acknowledgedNoBackdoor by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    val strength = remember(password) {
+        if (password.isEmpty()) null
+        else runCatching { container.engine.scorePassword(password.encodeToByteArray()) }.getOrNull()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Spacer(modifier = Modifier.height(16.dp))
+        Icon(
+            imageVector = Icons.Rounded.Shield,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.height(48.dp),
+        )
+        Text(
+            text = "Welcome to NullKey",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "Post-quantum encrypted vault (`ML-KEM-1024 + X25519`, `XChaCha20-Poly1305`, `Argon2id 32 MiB`). Zero cloud accounts, zero telemetry.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; errorMsg = null },
+                    label = { Text("Master Password (min 12 chars recommended)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (strength != null) {
+                    Text(
+                        text = "Strength: ${strength.score}/100 (${strength.label}) · Est. crack: ${strength.crackTime}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                OutlinedTextField(
+                    value = confirm,
+                    onValueChange = { confirm = it; errorMsg = null },
+                    label = { Text("Confirm Master Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = acknowledgedNoBackdoor,
+                        onCheckedChange = { acknowledgedNoBackdoor = it },
+                    )
+                    Text(
+                        text = "I understand NullKey has zero backdoor: if I forget my Master Password without a Shamir kit, my data cannot be recovered.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (errorMsg != null) {
+                    Text(
+                        text = errorMsg!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Button(
+                    onClick = {
+                        if (password != confirm) {
+                            errorMsg = "Passwords do not match."
+                            return@Button
+                        }
+                        if (!acknowledgedNoBackdoor) {
+                            errorMsg = "Please confirm the zero-backdoor notice."
+                            return@Button
+                        }
+                        busy = true
+                        val pwBytes = password.encodeToByteArray()
+                        scope.launch {
+                            val result = withContext(Dispatchers.Default) {
+                                try {
+                                    Result.success(container.engine.createVault(pwBytes.copyOf()))
+                                } catch (t: Throwable) {
+                                    Result.failure(t)
+                                } finally {
+                                    pwBytes.fill(0)
+                                }
+                            }
+                            busy = false
+                            password = ""
+                            confirm = ""
+                            result.onSuccess { onUnlocked(it.sessionEpoch) }
+                                .onFailure { errorMsg = it.message ?: "Failed creating vault" }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(modifier = Modifier.height(18.dp).width(18.dp))
+                    } else {
+                        Text("Create New Vault")
+                    }
+                }
+            }
+        }
+
+        OutlinedButton(
+            onClick = onOpenQrPair,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Rounded.QrCodeScanner, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Pair with Desktop QR (LAN P2P)")
+        }
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Text(
+                text = "Important: Android Cloud Backup is disabled (`allowBackup=false`) for your security. GitHub and F-Droid builds use different signing keys — always export `.pqbak` + `pepper.key` before switching flavors.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(14.dp),
+            )
+        }
+    }
+}
+
+/**
+ * `SCR-02` Unlock Screen: Master Password (`ByteArray` wiped in `finally`),
+ * optional Class-3 StrongBox/TEE biometric button with honest hardware badge.
+ */
+@Composable
+fun UnlockScreen(
+    container: AppContainer,
+    cooldownRemainingSecs: ULong,
+    onUnlocked: (ULong) -> Unit,
+    onStep2Required: (ULong) -> Unit,
+    onOpenShamirRecovery: () -> Unit,
+) {
+    val context = LocalContext.current
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var kdfWarning by remember { mutableStateOf<UInt?>(null) }
+    val scope = rememberCoroutineScope()
+
+    val slotId = remember { container.biometricKeystore.activeSlotId() }
+    val usedStrongBox = remember { container.biometricKeystore.usedStrongBox() }
+    val canBiometric = remember(slotId) {
+        slotId != null &&
+            BiometricManager.from(context)
+                .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Shield,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.height(56.dp),
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Unlock NullKey",
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+        )
+        if (cooldownRemainingSecs > 0uL) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Step-2 cooldown active: ${cooldownRemainingSecs}s remaining",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it; errorMsg = null },
+            label = { Text("Master Password") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (errorMsg != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = errorMsg!!,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (kdfWarning != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Vault KDF uses ${kdfWarning!! / 1024u} MiB RAM (above recommended 64 MiB mobile target).",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Button(
+            onClick = {
+                busy = true
+                val pwBytes = password.encodeToByteArray()
+                scope.launch {
+                    val res = withContext(Dispatchers.Default) {
+                        try {
+                            Result.success(container.engine.unlockVault(pwBytes.copyOf()))
+                        } catch (t: Throwable) {
+                            Result.failure(t)
+                        } finally {
+                            pwBytes.fill(0)
+                        }
+                    }
+                    busy = false
+                    password = ""
+                    res.onSuccess {
+                        kdfWarning = it.kdfMemoryWarningKib
+                        if (it.requiresTotpStep2) {
+                            onStep2Required(it.sessionEpoch)
+                        } else {
+                            onUnlocked(it.sessionEpoch)
+                        }
+                    }.onFailure { err ->
+                        errorMsg = when (err) {
+                            is MobileException.KdfMemoryTooHigh -> err.message
+                            else -> "Incorrect password or vault key error."
+                        }
+                    }
+                }
+            },
+            enabled = !busy && password.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.height(18.dp).width(18.dp))
+            } else {
+                Text("Unlock Vault")
+            }
+        }
+
+        if (canBiometric && slotId != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = {
+                    val activity = context as? FragmentActivity ?: run {
+                        errorMsg = "Biometric prompt unavailable on this host."
+                        return@OutlinedButton
+                    }
+                    val cipher = container.biometricKeystore.prepareUnlockCipher("default")
+                    if (cipher == null) {
+                        errorMsg = "Biometric key invalidated (new fingerprint added). Unlock with password and re-enroll."
+                        return@OutlinedButton
+                    }
+                    val guard = container.acquireSuppressAutoLock()
+                    val prompt = BiometricPrompt(
+                        activity,
+                        ContextCompat.getMainExecutor(context),
+                        object : BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                guard.close()
+                                val authedCipher = result.cryptoObject?.cipher ?: return
+                                val rawSecret = container.biometricKeystore.finishUnlock(authedCipher) ?: run {
+                                    errorMsg = "Failed decrypting biometric slot."
+                                    return
+                                }
+                                scope.launch {
+                                    val res = withContext(Dispatchers.Default) {
+                                        try {
+                                            Result.success(
+                                                container.engine.unlockWithBiometricSecret(slotId, rawSecret.copyOf()),
+                                            )
+                                        } catch (t: Throwable) {
+                                            Result.failure(t)
+                                        } finally {
+                                            rawSecret.fill(0)
+                                        }
+                                    }
+                                    res.onSuccess { onUnlocked(it.sessionEpoch) }
+                                        .onFailure { errorMsg = "Biometric unlock rejected." }
+                                }
+                            }
+
+                            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                guard.close()
+                            }
+
+                            override fun onAuthenticationFailed() {
+                                errorMsg = "Biometric not recognized."
+                            }
+                        },
+                    )
+                    val info = BiometricPrompt.PromptInfo.Builder()
+                        .setTitle("Unlock NullKey")
+                        .setSubtitle(if (usedStrongBox) "Class 3 StrongBox" else "Class 3 TEE")
+                        .setNegativeButtonText("Use Password")
+                        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                        .build()
+                    prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.Fingerprint, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (usedStrongBox) "Unlock with Biometrics (StrongBox)" else "Unlock with Biometrics (TEE)")
+            }
+        }
+
+        if (remember { runCatching { container.engine.recoveryHasSlot() }.getOrDefault(false) }) {
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(onClick = onOpenShamirRecovery, modifier = Modifier.fillMaxWidth()) {
+                Text("Recover with Shamir Kit")
+            }
+        }
+    }
+}

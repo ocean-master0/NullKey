@@ -1,6 +1,8 @@
+#[cfg(feature = "desktop-full")]
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "desktop-full")]
 use std::sync::Arc;
 
 use apm_core::auth::VaultSession;
@@ -20,10 +22,15 @@ use apm_crypto::envelope::{
 use apm_crypto::legacy::decrypt_v1_file;
 use apm_crypto::memlock::random_bytes;
 use chrono::Utc;
+#[cfg(feature = "desktop-full")]
 use lopdf::content::{Content, Operation};
+#[cfg(feature = "desktop-full")]
 use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
+#[cfg(feature = "desktop-full")]
 use lopdf::encryption::{EncryptionState, EncryptionVersion, Permissions};
+#[cfg(feature = "desktop-full")]
 use lopdf::xref::XrefType;
+#[cfg(feature = "desktop-full")]
 use lopdf::{Document, LoadOptions, Object, Stream, dictionary};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -33,8 +40,11 @@ use crate::site_totp::to_otpauth_uri;
 
 const PQVAULT_AAD: &[u8] = b"apm/v3/pqvault-export";
 const MAX_EXPORT_PREVIEW_BYTES: u64 = 50 * 1024 * 1024;
+#[cfg(feature = "desktop-full")]
 const A4_WIDTH_PT: f64 = 595.28;
+#[cfg(feature = "desktop-full")]
 const A4_HEIGHT_PT: f64 = 841.89;
+#[cfg(feature = "desktop-full")]
 const PDF_MARGIN_PT: f64 = 36.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -390,6 +400,7 @@ pub fn export_notes_encrypted_txt_bytes(
 }
 
 /// Render passwords into an AES-256 (`PDF 2.0 /V 5 /R 6`) password-protected A4 PDF in memory.
+#[cfg(feature = "desktop-full")]
 pub fn export_passwords_pdf_bytes(
     rows: &[ExportPasswordRow],
     pdf_password: &str,
@@ -452,6 +463,7 @@ pub fn export_passwords_pdf_bytes(
 }
 
 /// Render secure notes into an AES-256 (`PDF 2.0 /V 5 /R 6`) password-protected A4 PDF in memory.
+#[cfg(feature = "desktop-full")]
 pub fn export_notes_pdf_bytes(rows: &[ExportNoteRow], pdf_password: &str) -> Result<Vec<u8>> {
     validate_export_password(pdf_password)?;
     let mut lines = Vec::new();
@@ -586,6 +598,7 @@ fn format_combined_txt(
     Zeroizing::new(parts.join("\n"))
 }
 
+#[cfg(feature = "desktop-full")]
 fn push_passwords_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportPasswordRow]) {
     lines.push((
         format!(
@@ -638,6 +651,7 @@ fn push_passwords_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportPassw
     }
 }
 
+#[cfg(feature = "desktop-full")]
 fn push_notes_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportNoteRow]) {
     if !lines.is_empty() {
         lines.push((String::new(), false));
@@ -665,6 +679,7 @@ fn push_notes_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportNoteRow])
     }
 }
 
+#[cfg(feature = "desktop-full")]
 fn push_backup_codes_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportBackupPlatformRow]) {
     if !lines.is_empty() {
         lines.push((String::new(), false));
@@ -690,6 +705,7 @@ fn push_backup_codes_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportBa
     }
 }
 
+#[cfg(feature = "desktop-full")]
 fn push_cards_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportCardRow]) {
     if !lines.is_empty() {
         lines.push((String::new(), false));
@@ -724,6 +740,7 @@ fn push_cards_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportCardRow])
     }
 }
 
+#[cfg(feature = "desktop-full")]
 fn push_custom_fields_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportCustomFieldRow]) {
     if !lines.is_empty() {
         lines.push((String::new(), false));
@@ -741,6 +758,7 @@ fn push_custom_fields_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportC
     }
 }
 
+#[cfg(feature = "desktop-full")]
 fn push_identities_pdf_lines(lines: &mut Vec<(String, bool)>, rows: &[ExportIdentityRow]) {
     if !lines.is_empty() {
         lines.push((String::new(), false));
@@ -999,27 +1017,36 @@ pub fn export_vault_selection_with_gate(
             }
         }
         ExportTargetFormat::EncryptedPdf => {
-            validate_export_password(export_password)?;
-            let mut lines = Vec::new();
-            if !passwords.is_empty() {
-                push_passwords_pdf_lines(&mut lines, &passwords);
+            #[cfg(feature = "desktop-full")]
+            {
+                validate_export_password(export_password)?;
+                let mut lines = Vec::new();
+                if !passwords.is_empty() {
+                    push_passwords_pdf_lines(&mut lines, &passwords);
+                }
+                if !notes.is_empty() {
+                    push_notes_pdf_lines(&mut lines, &notes);
+                }
+                if !backup_codes.is_empty() {
+                    push_backup_codes_pdf_lines(&mut lines, &backup_codes);
+                }
+                if !cards.is_empty() {
+                    push_cards_pdf_lines(&mut lines, &cards);
+                }
+                if !identities.is_empty() {
+                    push_identities_pdf_lines(&mut lines, &identities);
+                }
+                if !custom_fields.is_empty() {
+                    push_custom_fields_pdf_lines(&mut lines, &custom_fields);
+                }
+                build_encrypted_a4_pdf("NullKey — Vault Export", &lines, export_password)?
             }
-            if !notes.is_empty() {
-                push_notes_pdf_lines(&mut lines, &notes);
+            #[cfg(not(feature = "desktop-full"))]
+            {
+                return Err(ServiceError::Export(
+                    "AES-256 PDF export is only available in desktop builds; use APMPQ1 TXT or .pqvault.".into(),
+                ));
             }
-            if !backup_codes.is_empty() {
-                push_backup_codes_pdf_lines(&mut lines, &backup_codes);
-            }
-            if !cards.is_empty() {
-                push_cards_pdf_lines(&mut lines, &cards);
-            }
-            if !identities.is_empty() {
-                push_identities_pdf_lines(&mut lines, &identities);
-            }
-            if !custom_fields.is_empty() {
-                push_custom_fields_pdf_lines(&mut lines, &custom_fields);
-            }
-            build_encrypted_a4_pdf("NullKey — Vault Export", &lines, export_password)?
         }
         ExportTargetFormat::PqVault => export_pqvault_full_v4_bytes(
             &passwords,
@@ -1084,6 +1111,7 @@ pub fn export_vault_with_gate(
     )
 }
 
+#[cfg(feature = "desktop-full")]
 fn decrypt_pdf_preview_bytes(pdf_data: &[u8], password: &str) -> Result<Zeroizing<String>> {
     let doc = Document::load_mem_with_options(pdf_data, LoadOptions::with_password(password))
         .map_err(|_| {
@@ -1123,7 +1151,12 @@ pub fn decrypt_exported_bytes_with_vault(
         return Ok(Zeroizing::new(text));
     }
     if encrypted_data.starts_with(b"%PDF-") {
+        #[cfg(feature = "desktop-full")]
         return decrypt_pdf_preview_bytes(encrypted_data, password);
+        #[cfg(not(feature = "desktop-full"))]
+        return Err(ServiceError::Export(
+            "Encrypted PDF preview is only available in desktop builds.".into(),
+        ));
     }
     if encrypted_data.first() == Some(&PQ_ENVELOPE_VERSION_BYTE) {
         let keys = vault_keys.ok_or_else(|| {
@@ -1190,6 +1223,7 @@ fn validate_export_password(password: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "desktop-full")]
 fn char_to_winansi_byte(ch: char) -> Option<u8> {
     if ch.is_ascii() {
         if ch.is_ascii_control() {
@@ -1237,6 +1271,7 @@ fn char_to_winansi_byte(ch: char) -> Option<u8> {
     }
 }
 
+#[cfg(feature = "desktop-full")]
 fn encode_pdf_winansi_bytes(input: &str) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len());
     for ch in input.chars() {
@@ -1251,6 +1286,7 @@ fn encode_pdf_winansi_bytes(input: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+#[cfg(feature = "desktop-full")]
 fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
     let normalized: String = text
         .chars()
@@ -1272,6 +1308,7 @@ fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
         .collect()
 }
 
+#[cfg(feature = "desktop-full")]
 fn build_encrypted_a4_pdf(
     title: &str,
     lines: &[(String, bool)],

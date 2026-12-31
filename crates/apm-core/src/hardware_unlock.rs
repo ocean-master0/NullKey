@@ -26,6 +26,7 @@ const HW_DOMAIN_FIDO2_HMAC: &[u8] = b"nullkey/hw/fido2/v1";
 pub enum HardwareSlotKind {
     WindowsHello,
     Fido2HmacSecret,
+    AndroidBiometric,
 }
 
 impl HardwareSlotKind {
@@ -33,6 +34,7 @@ impl HardwareSlotKind {
         match self {
             Self::WindowsHello => "windows_hello",
             Self::Fido2HmacSecret => "fido2_hmac_secret",
+            Self::AndroidBiometric => "android_biometric",
         }
     }
 
@@ -40,6 +42,7 @@ impl HardwareSlotKind {
         match raw.trim() {
             "windows_hello" => Ok(Self::WindowsHello),
             "fido2_hmac_secret" => Ok(Self::Fido2HmacSecret),
+            "android_biometric" => Ok(Self::AndroidBiometric),
             other => Err(VaultError::Validation(format!(
                 "unsupported hardware unlock slot kind '{other}'"
             ))),

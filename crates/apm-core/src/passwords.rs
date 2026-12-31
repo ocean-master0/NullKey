@@ -69,6 +69,54 @@ fn record_password_history_on_tx(
     Ok(())
 }
 
+/// Write a `v3` sync-ready password history snapshot bound to AAD v4 (`password_sync_uuid`,
+/// `hist_sync_uuid`) while NEVER evicting rows marked `is_conflict_archive = 1`.
+pub fn save_password_history_aad_v4(
+    tx: &rusqlite::Transaction<'_>,
+    vault_dek: &[u8; 32],
+    password_id: i64,
+    password_sync_uuid: &str,
+    plaintext_password: &str,
+    hlc_now: &str,
+) -> Result<String> {
+    let hist_sync_uuid = uuid::Uuid::new_v4().to_string();
+    let next_seq: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(seq), 0) + 1 FROM password_history WHERE password_id = ?1",
+        [password_id],
+        |r| r.get(0),
+    )?;
+    let aad = crate::sync_delta::aad_v4_history(password_sync_uuid, &hist_sync_uuid);
+    let enc_hist = encrypt_v3_field_b64(plaintext_password, vault_dek, CTX_PASSWORD_HISTORY, &aad)?;
+    tx.execute(
+        "INSERT INTO password_history (
+            sync_uuid, password_id, password_sync_uuid, seq, encrypted_password,
+            is_conflict_archive, crypto_version, updated_hlc, sync_rev
+         ) VALUES (?1, ?2, ?3, ?4, ?5, 0, 4, ?6, 1)",
+        params![
+            hist_sync_uuid,
+            password_id,
+            password_sync_uuid,
+            next_seq,
+            enc_hist,
+            hlc_now
+        ],
+    )?;
+    // Evict only non-conflict history rows beyond MAX_PASSWORD_HISTORY; conflict archives are preserved!
+    tx.execute(
+        "DELETE FROM password_history
+         WHERE password_id = ?1
+           AND is_conflict_archive = 0
+           AND id NOT IN (
+               SELECT id FROM password_history
+               WHERE password_id = ?1 AND is_conflict_archive = 0
+               ORDER BY seq DESC, updated_hlc DESC
+               LIMIT ?2
+           )",
+        params![password_id, MAX_PASSWORD_HISTORY as i64],
+    )?;
+    Ok(hist_sync_uuid)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PasswordSummary {
     pub id: i64,
@@ -253,13 +301,22 @@ pub(crate) fn save_password_on_tx(
     let enc_pwd = encrypt_v3_field_b64(password, vault_dek, CTX_PASSWORD, AAD_PASSWORD)?;
     let enc_notes = encrypt_v3_field_b64(notes, vault_dek, CTX_NOTES, AAD_NOTES)?;
 
-    let existing: Option<(i64, String)> = tx
-        .query_row(
+    let is_v3 = crate::sync_delta::is_v3_conn(tx);
+    let existing: Option<(i64, String)> = if is_v3 {
+        tx.query_row(
+            "SELECT id, password FROM passwords WHERE website_blind_idx = ?1 AND deleted_at_hlc IS NULL",
+            [&blind_idx],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+    } else {
+        tx.query_row(
             "SELECT id, password FROM passwords WHERE website_blind_idx = ?1",
             [&blind_idx],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?;
+        .optional()?
+    };
 
     let row_id = if let Some((id, old_enc_pwd)) = existing {
         if !overwrite {
@@ -269,7 +326,39 @@ pub(crate) fn save_password_on_tx(
             .map(|old| old.as_str() != password)
             .unwrap_or(true);
 
-        if pwd_changed {
+        if is_v3 {
+            let hlc = crate::sync_delta::fallback_hlc_now();
+            if pwd_changed {
+                if let Ok(old_pt) =
+                    decrypt_v3_field_b64(&old_enc_pwd, vault_dek, CTX_PASSWORD, AAD_PASSWORD)
+                    && !old_pt.is_empty()
+                {
+                    let p_uuid: String =
+                        tx.query_row("SELECT sync_uuid FROM passwords WHERE id = ?1", [id], |r| {
+                            r.get(0)
+                        })?;
+                    save_password_history_aad_v4(tx, vault_dek, id, &p_uuid, &old_pt, &hlc)?;
+                }
+                tx.execute(
+                    "UPDATE passwords
+                     SET website = ?1, username = ?2, password = ?3, notes = ?4,
+                         crypto_version = 3, password_updated_at = CURRENT_TIMESTAMP,
+                         updated_at = CURRENT_TIMESTAMP,
+                         base_hlc = updated_hlc, updated_hlc = ?5, sync_rev = sync_rev + 1
+                     WHERE id = ?6",
+                    params![enc_site, enc_user, enc_pwd, enc_notes, hlc, id],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE passwords
+                     SET website = ?1, username = ?2, notes = ?3,
+                         crypto_version = 3, updated_at = CURRENT_TIMESTAMP,
+                         base_hlc = updated_hlc, updated_hlc = ?4, sync_rev = sync_rev + 1
+                     WHERE id = ?5",
+                    params![enc_site, enc_user, enc_notes, hlc, id],
+                )?;
+            }
+        } else if pwd_changed {
             record_password_history_on_tx(tx, vault_dek, id, &old_enc_pwd)?;
             tx.execute(
                 "UPDATE passwords
@@ -289,6 +378,19 @@ pub(crate) fn save_password_on_tx(
             )?;
         }
         id
+    } else if is_v3 {
+        let sync_uuid = uuid::Uuid::new_v4().to_string();
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        tx.execute(
+            "INSERT INTO passwords (
+                sync_uuid, website, website_blind_idx, username, password, notes,
+                crypto_version, password_updated_at, updated_at, updated_hlc, sync_rev
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?7, 1)",
+            params![
+                sync_uuid, enc_site, blind_idx, enc_user, enc_pwd, enc_notes, hlc
+            ],
+        )?;
+        tx.last_insert_rowid()
     } else {
         tx.execute(
             "INSERT INTO passwords (
@@ -300,6 +402,98 @@ pub(crate) fn save_password_on_tx(
         tx.last_insert_rowid()
     };
 
+    Ok(row_id)
+}
+
+/// Save or update a standalone Site TOTP entry inside `passwords` (allows empty username/password).
+pub fn save_standalone_totp_entry(
+    db: &Database,
+    vault_dek: &[u8; 32],
+    label: &str,
+    account: &str,
+    totp_config_uri: &str,
+    overwrite: bool,
+) -> Result<i64> {
+    let label = label.trim();
+    validate_website_name(label)?;
+    if totp_config_uri.trim().is_empty() {
+        return Err(VaultError::Validation(
+            "TOTP secret or otpauth URI cannot be empty".into(),
+        ));
+    }
+
+    let blind_idx = compute_blind_index(vault_dek, CTX_WEBSITE, label)?;
+    let enc_site = encrypt_v3_field_b64(label, vault_dek, CTX_WEBSITE, AAD_WEBSITE)?;
+    let enc_user = encrypt_v3_field_b64(account.trim(), vault_dek, CTX_USERNAME, AAD_USERNAME)?;
+    let enc_pwd = encrypt_v3_field_b64("", vault_dek, CTX_PASSWORD, AAD_PASSWORD)?;
+    let enc_notes = encrypt_v3_field_b64("", vault_dek, CTX_NOTES, AAD_NOTES)?;
+    let enc_totp = encrypt_v3_field_b64(
+        totp_config_uri.trim(),
+        vault_dek,
+        CTX_PASSWORD_TOTP,
+        AAD_PASSWORD_TOTP,
+    )?;
+
+    let mut conn = db.lock_conn()?;
+    let tx = conn.transaction()?;
+    let is_v3 = crate::sync_delta::is_v3_conn(&tx);
+    let existing: Option<i64> = if is_v3 {
+        tx.query_row(
+            "SELECT id FROM passwords WHERE website_blind_idx = ?1 AND deleted_at_hlc IS NULL",
+            [&blind_idx],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else {
+        tx.query_row(
+            "SELECT id FROM passwords WHERE website_blind_idx = ?1",
+            [&blind_idx],
+            |r| r.get(0),
+        )
+        .optional()?
+    };
+    let row_id = if let Some(id) = existing {
+        if !overwrite {
+            return Err(VaultError::DuplicateEntry(label.to_string()));
+        }
+        if is_v3 {
+            let hlc = crate::sync_delta::fallback_hlc_now();
+            tx.execute(
+                "UPDATE passwords SET totp_secret = ?1, updated_at = CURRENT_TIMESTAMP,
+                 base_hlc = updated_hlc, updated_hlc = ?2, sync_rev = sync_rev + 1 WHERE id = ?3",
+                params![enc_totp, hlc, id],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE passwords SET totp_secret = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
+                params![enc_totp, id],
+            )?;
+        }
+        id
+    } else if is_v3 {
+        let sync_uuid = uuid::Uuid::new_v4().to_string();
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        tx.execute(
+            "INSERT INTO passwords (
+                sync_uuid, website, website_blind_idx, username, password, notes, totp_secret,
+                crypto_version, password_updated_at, updated_at, updated_hlc, sync_rev
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?8, 1)",
+            params![
+                sync_uuid, enc_site, blind_idx, enc_user, enc_pwd, enc_notes, enc_totp, hlc
+            ],
+        )?;
+        tx.last_insert_rowid()
+    } else {
+        tx.execute(
+            "INSERT INTO passwords (
+                website, website_blind_idx, username, password, notes, totp_secret,
+                crypto_version, password_updated_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            params![enc_site, blind_idx, enc_user, enc_pwd, enc_notes, enc_totp],
+        )?;
+        tx.last_insert_rowid()
+    };
+    tx.commit()?;
     Ok(row_id)
 }
 
@@ -350,13 +544,22 @@ pub fn update_password_by_id(
     let mut conn = db.lock_conn()?;
     let tx = conn.transaction()?;
 
-    let conflict: Option<i64> = tx
-        .query_row(
+    let is_v3 = crate::sync_delta::is_v3_conn(&tx);
+    let conflict: Option<i64> = if is_v3 {
+        tx.query_row(
+            "SELECT id FROM passwords WHERE website_blind_idx = ?1 AND id != ?2 AND deleted_at_hlc IS NULL",
+            params![blind_idx, id],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else {
+        tx.query_row(
             "SELECT id FROM passwords WHERE website_blind_idx = ?1 AND id != ?2",
             params![blind_idx, id],
             |r| r.get(0),
         )
-        .optional()?;
+        .optional()?
+    };
     if conflict.is_some() {
         return Err(VaultError::DuplicateEntry(website.to_string()));
     }
@@ -373,7 +576,38 @@ pub fn update_password_by_id(
         .map(|old| old.as_str() != password)
         .unwrap_or(true);
 
-    if pwd_changed {
+    if is_v3 {
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        if pwd_changed {
+            if let Ok(old_pt) =
+                decrypt_v3_field_b64(&old_enc_pwd, vault_dek, CTX_PASSWORD, AAD_PASSWORD)
+                && !old_pt.is_empty()
+            {
+                let p_uuid: String =
+                    tx.query_row("SELECT sync_uuid FROM passwords WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })?;
+                save_password_history_aad_v4(&tx, vault_dek, id, &p_uuid, &old_pt, &hlc)?;
+            }
+            tx.execute(
+                "UPDATE passwords
+                 SET website = ?1, website_blind_idx = ?2, username = ?3, password = ?4, notes = ?5,
+                     crypto_version = 3, password_updated_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
+                     base_hlc = updated_hlc, updated_hlc = ?6, sync_rev = sync_rev + 1
+                 WHERE id = ?7",
+                params![enc_site, blind_idx, enc_user, enc_pwd, enc_notes, hlc, id],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE passwords
+                 SET website = ?1, website_blind_idx = ?2, username = ?3, notes = ?4,
+                     crypto_version = 3, updated_at = CURRENT_TIMESTAMP,
+                     base_hlc = updated_hlc, updated_hlc = ?5, sync_rev = sync_rev + 1
+                 WHERE id = ?6",
+                params![enc_site, blind_idx, enc_user, enc_notes, hlc, id],
+            )?;
+        }
+    } else if pwd_changed {
         record_password_history_on_tx(&tx, vault_dek, id, &old_enc_pwd)?;
         tx.execute(
             "UPDATE passwords
@@ -432,12 +666,27 @@ pub fn repair_password(
     else {
         return Err(VaultError::NotFound(format!("password id={id} not found")));
     };
+    let is_v3 = crate::sync_delta::is_v3_conn(&tx);
     if crypto_ver != 0 {
         let changed = decrypt_v3_field_b64(&old_enc_pwd, vault_dek, CTX_PASSWORD, AAD_PASSWORD)
             .map(|p| p.as_str() != new_password)
             .unwrap_or(false);
         if changed {
-            record_password_history_on_tx(&tx, vault_dek, id, &old_enc_pwd)?;
+            if is_v3 {
+                if let Ok(old_pt) =
+                    decrypt_v3_field_b64(&old_enc_pwd, vault_dek, CTX_PASSWORD, AAD_PASSWORD)
+                    && !old_pt.is_empty()
+                {
+                    let p_uuid: String =
+                        tx.query_row("SELECT sync_uuid FROM passwords WHERE id = ?1", [id], |r| {
+                            r.get(0)
+                        })?;
+                    let hlc = crate::sync_delta::fallback_hlc_now();
+                    save_password_history_aad_v4(&tx, vault_dek, id, &p_uuid, &old_pt, &hlc)?;
+                }
+            } else {
+                record_password_history_on_tx(&tx, vault_dek, id, &old_enc_pwd)?;
+            }
         }
     }
 
@@ -470,24 +719,55 @@ pub fn repair_password(
         let enc_user = encrypt_v3_field_b64(&user_plain, vault_dek, CTX_USERNAME, AAD_USERNAME)?;
         let enc_notes = encrypt_v3_field_b64(&notes_plain, vault_dek, CTX_NOTES, AAD_NOTES)?;
         let mut blind_idx = compute_blind_index(vault_dek, CTX_WEBSITE, &site_plain)?;
-        let collision: Option<i64> = tx
-            .query_row(
+        let collision: Option<i64> = if is_v3 {
+            tx.query_row(
+                "SELECT id FROM passwords WHERE website_blind_idx = ?1 AND id != ?2 AND deleted_at_hlc IS NULL",
+                params![blind_idx, id],
+                |r| r.get(0),
+            )
+            .optional()?
+        } else {
+            tx.query_row(
                 "SELECT id FROM passwords WHERE website_blind_idx = ?1 AND id != ?2",
                 params![blind_idx, id],
                 |r| r.get(0),
             )
-            .optional()?;
+            .optional()?
+        };
         if collision.is_some() {
             blind_idx =
                 compute_blind_index(vault_dek, CTX_WEBSITE, &format!("{site_plain} (#{id})"))?;
         }
+        if is_v3 {
+            let hlc = crate::sync_delta::fallback_hlc_now();
+            tx.execute(
+                "UPDATE passwords
+                 SET website = ?1, website_blind_idx = ?2, username = ?3, notes = ?4,
+                     password = ?5, crypto_version = 3,
+                     password_updated_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
+                     base_hlc = updated_hlc, updated_hlc = ?6, sync_rev = sync_rev + 1
+                 WHERE id = ?7",
+                params![enc_site, blind_idx, enc_user, enc_notes, enc_pwd, hlc, id],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE passwords
+                 SET website = ?1, website_blind_idx = ?2, username = ?3, notes = ?4,
+                     password = ?5, crypto_version = 3,
+                     password_updated_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?6",
+                params![enc_site, blind_idx, enc_user, enc_notes, enc_pwd, id],
+            )?;
+        }
+    } else if is_v3 {
+        let hlc = crate::sync_delta::fallback_hlc_now();
         tx.execute(
             "UPDATE passwords
-             SET website = ?1, website_blind_idx = ?2, username = ?3, notes = ?4,
-                 password = ?5, crypto_version = 3,
-                 password_updated_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?6",
-            params![enc_site, blind_idx, enc_user, enc_notes, enc_pwd, id],
+             SET password = ?1, crypto_version = 3,
+                 password_updated_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
+                 base_hlc = updated_hlc, updated_hlc = ?2, sync_rev = sync_rev + 1
+             WHERE id = ?3",
+            params![enc_pwd, hlc, id],
         )?;
     } else {
         tx.execute(
@@ -532,14 +812,30 @@ pub(crate) fn set_password_totp_on_tx(
         _ => None,
     };
 
-    let affected = tx.execute(
-        "UPDATE passwords
-         SET totp_secret = ?1,
-             totp_meta = ?2,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE id = ?3",
-        params![enc_totp, enc_totp.as_ref().map(|_| "totp_v1"), id],
-    )?;
+    let is_v3 = crate::sync_delta::is_v3_conn(tx);
+    let affected = if is_v3 {
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        tx.execute(
+            "UPDATE passwords
+             SET totp_secret = ?1,
+                 totp_meta = ?2,
+                 updated_at = CURRENT_TIMESTAMP,
+                 base_hlc = updated_hlc,
+                 updated_hlc = ?3,
+                 sync_rev = sync_rev + 1
+             WHERE id = ?4",
+            params![enc_totp, enc_totp.as_ref().map(|_| "totp_v1"), hlc, id],
+        )?
+    } else {
+        tx.execute(
+            "UPDATE passwords
+             SET totp_secret = ?1,
+                 totp_meta = ?2,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?3",
+            params![enc_totp, enc_totp.as_ref().map(|_| "totp_v1"), id],
+        )?
+    };
     if affected == 0 {
         return Err(VaultError::NotFound(format!("password id={id} not found")));
     }
@@ -670,7 +966,7 @@ pub fn list_password_history(
     Ok(out)
 }
 
-/// Decrypt a specific historical password bound to `password_id` & `seq` AAD.
+/// Decrypt a specific historical password bound to AAD v4 (`v3` schema) or legacy v3 AAD.
 pub fn reveal_password_history_secret(
     db: &Database,
     vault_dek: &[u8; 32],
@@ -678,6 +974,39 @@ pub fn reveal_password_history_secret(
     history_id: i64,
 ) -> Result<Zeroizing<String>> {
     let conn = db.lock_conn()?;
+    let schema_ver: u32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+        .unwrap_or(2);
+    if schema_ver >= 3 {
+        let row: Option<(String, String, i64, i64, String)> = conn
+            .query_row(
+                "SELECT sync_uuid, password_sync_uuid, seq, crypto_version, encrypted_password
+                 FROM password_history
+                 WHERE id = ?1 AND password_id = ?2",
+                params![history_id, password_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?;
+        let Some((h_uuid, p_uuid, seq, cv, enc_pwd)) = row else {
+            return Err(VaultError::NotFound(format!(
+                "history entry id={history_id} for password id={password_id} not found"
+            )));
+        };
+        let aad_v4 = crate::sync_delta::aad_v4_history(&p_uuid, &h_uuid);
+        if cv >= 4
+            && let Ok(pt) = decrypt_v3_field_b64(&enc_pwd, vault_dek, CTX_PASSWORD_HISTORY, &aad_v4)
+        {
+            return Ok(pt);
+        }
+        let aad_v3 = history_aad(password_id, seq);
+        return Ok(decrypt_v3_field_b64(
+            &enc_pwd,
+            vault_dek,
+            CTX_PASSWORD_HISTORY,
+            aad_v3.as_bytes(),
+        )?);
+    }
+
     let row: Option<(i64, String)> = conn
         .query_row(
             "SELECT seq, encrypted_password

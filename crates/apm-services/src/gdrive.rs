@@ -195,18 +195,39 @@ pub fn create_pqbak_bytes(db: &Database, keys: &UnlockedVaultKeys) -> Result<Vec
     Ok(sealed)
 }
 
+/// Maximum accepted compressed `.pqbak` input (`64 MiB`) and bounded decompressed output (`256 MiB`).
+pub const MAX_PQBAK_COMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_PQBAK_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+
 /// Verify dual `ML-DSA-65 + Ed25519` signature, decapsulate Hybrid KEM, decrypt `XChaCha20-Poly1305`,
-/// and decompress `zstd` payload into raw SQLite DB bytes.
+/// and decompress `zstd` payload into raw SQLite DB bytes with strict decompression-bomb bounds.
 pub fn open_pqbak_bytes(pqbak: &[u8], keys: &UnlockedVaultKeys) -> Result<Zeroizing<Vec<u8>>> {
+    if pqbak.len() > MAX_PQBAK_COMPRESSED_BYTES {
+        return Err(ServiceError::GoogleDrive(
+            "pqbak archive exceeds 64 MiB compressed safety limit".into(),
+        ));
+    }
     let compressed = open_pq_envelope(
         pqbak,
         PQBAK_AAD,
         &keys.kem_keypair,
         keys.signing_keypair.verifying_key(),
     )?;
-    let sqlite_bytes = zstd::stream::decode_all(compressed.as_slice())
+    let mut decoder = zstd::stream::Decoder::new(compressed.as_slice())
+        .map_err(|e| ServiceError::GoogleDrive(format!("zstd decoder init failed: {e}")))?;
+    let mut sqlite_bytes = Zeroizing::new(Vec::new());
+    use std::io::Read;
+    decoder
+        .by_ref()
+        .take((MAX_PQBAK_DECOMPRESSED_BYTES + 1) as u64)
+        .read_to_end(&mut sqlite_bytes)
         .map_err(|e| ServiceError::GoogleDrive(format!("zstd decompression failed: {e}")))?;
-    Ok(Zeroizing::new(sqlite_bytes))
+    if sqlite_bytes.len() > MAX_PQBAK_DECOMPRESSED_BYTES {
+        return Err(ServiceError::GoogleDrive(
+            "pqbak payload exceeded 256 MiB decompressed safety limit".into(),
+        ));
+    }
+    Ok(sqlite_bytes)
 }
 
 /// Validate a decrypted `.pqbak`, save a local pre-restore snapshot, and restore live SQLite DB atomically.

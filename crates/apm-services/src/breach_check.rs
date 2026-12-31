@@ -45,7 +45,7 @@ impl BreachChecker {
     pub fn with_base_url(base_url: impl Into<String>) -> Self {
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
-            .user_agent("AdvancedPasswordManager-V2/2.0")
+            .user_agent("NullKey-Mobile/1.0")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -105,7 +105,7 @@ impl BreachChecker {
             Ok(r) => match r.error_for_status() {
                 Ok(ok) => ok,
                 Err(err) => {
-                    tracing::warn!(error = %err, "HIBP API returned error status");
+                    tracing::warn!(error = %err.without_url(), "HIBP API returned error status");
                     return BreachCheckResult {
                         breached: false,
                         count: 0,
@@ -115,7 +115,7 @@ impl BreachChecker {
                 }
             },
             Err(err) => {
-                tracing::warn!(error = %err, "HIBP API request failed");
+                tracing::warn!(error = %err.without_url(), "HIBP API request failed");
                 return BreachCheckResult {
                     breached: false,
                     count: 0,
@@ -131,7 +131,7 @@ impl BreachChecker {
         while let Some(chunk) = match resp.chunk().await {
             Ok(c) => c,
             Err(err) => {
-                tracing::warn!(error = %err, "HIBP response body read failed");
+                tracing::warn!(error = %err.without_url(), "HIBP response body read failed");
                 return BreachCheckResult {
                     breached: false,
                     count: 0,

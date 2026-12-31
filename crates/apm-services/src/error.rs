@@ -20,8 +20,15 @@ pub enum ServiceError {
     #[error("export error: {0}")]
     Export(String),
 
+    #[cfg(feature = "desktop-full")]
     #[error("PDF error: {0}")]
     Pdf(#[from] lopdf::Error),
+
+    #[error("outbound network blocked by strict offline mode ({feature} -> {host})")]
+    OfflineModeBlocked { feature: String, host: String },
+
+    #[error("LAN P2P sync error: {0}")]
+    SyncP2p(String),
 
     #[error("sharing error: {0}")]
     Sharing(String),

@@ -5,9 +5,11 @@ members = [
     "crates/apm-core",
     "crates/apm-services",
     "crates/wasm-share",
+    "crates/apm-share-relay",
     "crates/apm-gateway",
     "crates/apm-cli",
     "crates/apm-ui/src-tauri",
+    "crates/apm-mobile-ffi",
 ]
 
 [workspace.package]
@@ -27,3 +29,7 @@ lto = "fat"
 codegen-units = 1
 strip = true
 opt-level = 3
+
+[profile.mobile-release]
+inherits = "release"
+strip = "none"

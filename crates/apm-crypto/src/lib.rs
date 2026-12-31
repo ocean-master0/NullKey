@@ -42,6 +42,8 @@ pub struct SealedVaultKeyring {
     pub ed25519_vk: Vec<u8>,
     pub wrapped_sig_sk: Vec<u8>,
     pub wrapped_dek_pq: Vec<u8>,
+    pub pwd_wrap_epoch: u64,
+    pub dek_epoch: u64,
 }
 
 /// Heap-pinned, memory-locked, zeroized 32-byte key (`BUG-051`) whose virtual address remains
@@ -110,7 +112,28 @@ impl UnlockedVaultKeys {
         master_password: &str,
         pepper: &[u8],
     ) -> Result<(Self, SealedVaultKeyring)> {
-        let kdf_params = Argon2ParamsConfig::new_random()?;
+        Self::generate_new_with_kdf(master_password, pepper, Argon2ParamsConfig::new_random()?)
+    }
+
+    /// Generate a brand-new keyring using mobile-tuned `Argon2id` defaults (`32 MiB, t=5, p=2`).
+    pub fn generate_new_mobile(
+        master_password: &str,
+        pepper: &[u8],
+    ) -> Result<(Self, SealedVaultKeyring)> {
+        Self::generate_new_with_kdf(
+            master_password,
+            pepper,
+            Argon2ParamsConfig::new_mobile_random()?,
+        )
+    }
+
+    /// Generate a brand-new keyring using explicit validated `Argon2ParamsConfig`.
+    pub fn generate_new_with_kdf(
+        master_password: &str,
+        pepper: &[u8],
+        kdf_params: Argon2ParamsConfig,
+    ) -> Result<(Self, SealedVaultKeyring)> {
+        validate_argon2_bounds(kdf_params.m_cost_kib, kdf_params.t_cost, kdf_params.p_cost)?;
         let salt = kdf_params.decoded_salt()?;
         let kek = derive_master_kek(
             master_password,
@@ -141,6 +164,17 @@ impl UnlockedVaultKeys {
         kek: &[u8; 32],
         kdf_params: &Argon2ParamsConfig,
     ) -> Result<SealedVaultKeyring> {
+        self.seal_with_kek_epochs(kek, kdf_params, 1, 1)
+    }
+
+    /// Seal `VaultDEK` and PQ secret keys with explicit split epochs (`pwd_wrap_epoch`, `dek_epoch`).
+    pub fn seal_with_kek_epochs(
+        &self,
+        kek: &[u8; 32],
+        kdf_params: &Argon2ParamsConfig,
+        pwd_wrap_epoch: u64,
+        dek_epoch: u64,
+    ) -> Result<SealedVaultKeyring> {
         let wrapped_dek_kek = xchacha_encrypt(kek, &*self.vault_dek, b"apm/v3/wrap-dek")?;
         let kem_sk_bytes = self.kem_keypair.to_secret_bytes()?;
         let wrapped_pq_sk = xchacha_encrypt(kek, &kem_sk_bytes, b"apm/v3/wrap-kem-sk")?;
@@ -168,6 +202,8 @@ impl UnlockedVaultKeys {
             ed25519_vk: self.signing_keypair.verifying_key().ed25519_vk.to_vec(),
             wrapped_sig_sk,
             wrapped_dek_pq,
+            pwd_wrap_epoch: pwd_wrap_epoch.max(1),
+            dek_epoch: dek_epoch.max(1),
         })
     }
 
@@ -349,5 +385,13 @@ impl UnlockedVaultKeys {
         hasher.update(&self.signing_keypair.verifying_key().ed25519_vk);
         let hex = hasher.finalize().to_hex();
         format!("PQ-{}", hex[..16].to_uppercase())
+    }
+
+    /// Canonical length-prefixed `SHA3-256` fingerprint of the vault's dual signing keys (`nk-lan-p2p v2`).
+    pub fn signing_fingerprint_v2(&self) -> String {
+        crate::pqc::signing_fingerprint_v2(
+            &self.signing_keypair.verifying_key().mldsa65_vk,
+            &self.signing_keypair.verifying_key().ed25519_vk,
+        )
     }
 }

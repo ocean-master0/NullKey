@@ -9,7 +9,7 @@ rust-version.workspace = true
 [dependencies]
 apm-crypto = { path = "../apm-crypto" }
 apm-core = { path = "../apm-core" }
-apm-services = { path = "../apm-services" }
+apm-services = { path = "../apm-services", features = ["desktop-full"] }
 clap = { version = "4.6.10", features = ["derive"] }
 base64 = "0.23.1"
 dotenvy = "0.15.7"

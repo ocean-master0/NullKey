@@ -18,9 +18,13 @@ use apm_crypto::shamir::{
     ParsedShamirShare, combine_shares_32, format_nksh1_share, parse_nksh1_share, split_secret_32,
 };
 use chrono::Utc;
+#[cfg(feature = "desktop-full")]
 use lopdf::content::{Content, Operation};
+#[cfg(feature = "desktop-full")]
 use lopdf::xref::XrefType;
+#[cfg(feature = "desktop-full")]
 use lopdf::{Document, Object, Stream, dictionary};
+#[cfg(feature = "desktop-full")]
 use qrcode::{Color, QrCode};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -174,25 +178,38 @@ pub fn generate_shamir_recovery_kit(
     session.db.save_setting(SETTING_RECOVERY_SLOT, &slot)?;
 
     let pdf_path = if let Some(dest) = pdf_dest {
-        if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
+        #[cfg(feature = "desktop-full")]
+        {
+            if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            let pdf_bytes = render_recovery_kit_pdf_bytes(
+                &shares,
+                &set_id_hex,
+                threshold,
+                total_shares,
+                &fp,
+                &created_at_utc,
+            )?;
+            let tmp_pdf = std::path::PathBuf::from(format!(
+                "{}.tmp.{}",
+                dest.display(),
+                uuid::Uuid::new_v4()
+            ));
+            if let Err(e) = std::fs::write(&tmp_pdf, &pdf_bytes) {
+                let _ = std::fs::remove_file(&tmp_pdf);
+                return Err(e.into());
+            }
+            apm_core::fs_security::replace_file_safely(&tmp_pdf, dest)?;
+            Some(dest.to_string_lossy().into_owned())
         }
-        let pdf_bytes = render_recovery_kit_pdf_bytes(
-            &shares,
-            &set_id_hex,
-            threshold,
-            total_shares,
-            &fp,
-            &created_at_utc,
-        )?;
-        let tmp_pdf =
-            std::path::PathBuf::from(format!("{}.tmp.{}", dest.display(), uuid::Uuid::new_v4()));
-        if let Err(e) = std::fs::write(&tmp_pdf, &pdf_bytes) {
-            let _ = std::fs::remove_file(&tmp_pdf);
-            return Err(e.into());
+        #[cfg(not(feature = "desktop-full"))]
+        {
+            let _ = dest;
+            return Err(ServiceError::Export(
+                "Shamir PDF rendering is only available in desktop builds; display/print shares directly on mobile.".into(),
+            ));
         }
-        apm_core::fs_security::replace_file_safely(&tmp_pdf, dest)?;
-        Some(dest.to_string_lossy().into_owned())
     } else {
         None
     };
@@ -326,6 +343,7 @@ pub fn recover_vault_with_shares(
 
 /// Renders an unencrypted printable A4 PDF containing 1 clearly sectioned page per share
 /// with crisp vector QR code + monospace checksummed `NKSH1` fallback string.
+#[cfg(feature = "desktop-full")]
 pub fn render_recovery_kit_pdf_bytes(
     shares: &[String],
     set_id_hex: &str,
@@ -565,13 +583,24 @@ mod tests {
         )
         .unwrap();
 
-        let pdf_file = dir.path().join("recovery_kit.pdf");
-        let kit_a = generate_shamir_recovery_kit(&session, old_pw, 3, 5, Some(&pdf_file)).unwrap();
-        assert_eq!(kit_a.shares.len(), 5);
-        assert!(pdf_file.exists());
-        let pdf_mem = std::fs::read(&pdf_file).unwrap();
-        let doc = Document::load_mem(&pdf_mem).unwrap();
-        assert_eq!(doc.get_pages().len(), 5);
+        #[cfg(feature = "desktop-full")]
+        let kit_a = {
+            let pdf_file = dir.path().join("recovery_kit.pdf");
+            let kit =
+                generate_shamir_recovery_kit(&session, old_pw, 3, 5, Some(&pdf_file)).unwrap();
+            assert_eq!(kit.shares.len(), 5);
+            assert!(pdf_file.exists());
+            let pdf_mem = std::fs::read(&pdf_file).unwrap();
+            let doc = Document::load_mem(&pdf_mem).unwrap();
+            assert_eq!(doc.get_pages().len(), 5);
+            kit
+        };
+        #[cfg(not(feature = "desktop-full"))]
+        let kit_a = {
+            let kit = generate_shamir_recovery_kit(&session, old_pw, 3, 5, None).unwrap();
+            assert_eq!(kit.shares.len(), 5);
+            kit
+        };
 
         // Generating Kit B must automatically revoke Kit A!
         let kit_b = generate_shamir_recovery_kit(&session, old_pw, 2, 3, None).unwrap();

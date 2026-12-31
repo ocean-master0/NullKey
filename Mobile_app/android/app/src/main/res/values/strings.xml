@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NullKey</string>
+    <string name="tile_lock_label">Lock NullKey</string>
+    <string name="tile_gen_label">Password Generator</string>
+    <string name="sc_search_short">Search</string>
+    <string name="sc_scan_totp_short">Scan TOTP</string>
+    <string name="sc_new_login_short">New Login</string>
+    <string name="sc_lock_now_short">Lock Now</string>
+    <string name="cred_provider_subtitle">NullKey Post-Quantum Vault (Passwords)</string>
+</resources>

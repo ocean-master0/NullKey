@@ -20,7 +20,7 @@ use crate::fs_security::{replace_file_safely, restrict_file_to_owner};
 const SETTING_AUDIT_ANCHOR: &str = "audit_chain_anchor";
 const SETTING_AUDIT_ACK_SEQ: &str = "audit_last_acknowledged_seq";
 const SETTING_AUDIT_ACK_MAC: &str = "audit_last_acknowledged_mac";
-const MAX_AUDIT_ROWS: usize = 2_000;
+pub const MAX_AUDIT_ROWS: usize = 2_000;
 const GENESIS_PREV_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 /// External HMAC-sealed audit chain head stored beside the SQLite file to detect full-DB rollback attacks.
@@ -54,7 +54,12 @@ fn compute_external_anchor_mac(
     Ok(hex::encode(hmac_sha3_256(mac_key, msg.as_bytes())?))
 }
 
-fn write_external_anchor(db: &Database, mac_key: &[u8; 32], last_seq: i64, head_hash_hex: &str) {
+pub(crate) fn write_external_anchor(
+    db: &Database,
+    mac_key: &[u8; 32],
+    last_seq: i64,
+    head_hash_hex: &str,
+) {
     let Some(path) = external_anchor_path(db) else {
         return;
     };
@@ -151,7 +156,7 @@ fn compute_entry_hash_hex(
     hex::encode(sha3_256_digest(material.as_bytes()))
 }
 
-fn audit_mac_key(vault_dek: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>> {
+pub(crate) fn audit_mac_key(vault_dek: &[u8; 32]) -> Result<Zeroizing<[u8; 32]>> {
     derive_v3_field_key(vault_dek, b"audit_chain_mac").map_err(VaultError::from)
 }
 
@@ -669,6 +674,115 @@ pub fn acknowledge_audit_alerts_sealed(
     let mac_hex = hex::encode(hmac_sha3_256(mac_key.as_ref(), msg.as_bytes())?);
     db.save_setting(SETTING_AUDIT_ACK_SEQ, &last_seq)?;
     db.save_setting(SETTING_AUDIT_ACK_MAC, &mac_hex)
+}
+
+/// Re-encrypt and re-MAC the entire `security_audit_log`, anchor, and ack watermark inside an
+/// active `FullKeyRotation` transaction. Returns `(last_seq, head_hash_hex)` for updating the
+/// external `.{stem}.audit_anchor.json` after commit.
+pub(crate) fn rekey_audit_log_on_conn(
+    conn: &rusqlite::Connection,
+    old_dek: &[u8; 32],
+    new_dek: &[u8; 32],
+) -> Result<(i64, String)> {
+    let new_mac_key = audit_mac_key(new_dek)?;
+    let old_anchor = load_anchor(conn).ok().flatten();
+    let mut prev_hash_hex = old_anchor.as_ref().map_or_else(
+        || GENESIS_PREV_HASH.to_string(),
+        |a| a.entry_hash_hex.clone(),
+    );
+    if let Some(mut anchor) = old_anchor {
+        let re_mac = hex::encode(hmac_sha3_256(
+            new_mac_key.as_ref(),
+            anchor.entry_hash_hex.as_bytes(),
+        )?);
+        anchor.mac_hex = Some(re_mac);
+        let json = serde_json::to_string(&anchor)
+            .map_err(|e| VaultError::Storage(format!("serialize rekeyed anchor: {e}")))?;
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at)
+             VALUES (?1, ?2, CURRENT_TIMESTAMP)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+            params![SETTING_AUDIT_ANCHOR, json],
+        )?;
+    }
+
+    let rows: Vec<(i64, String, String, String, String, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT seq, timestamp_utc, event_type, severity, detail_enc, prev_hash_hex
+             FROM security_audit_log ORDER BY seq ASC",
+        )?;
+        let iter = stmt.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?;
+        iter.collect::<std::result::Result<Vec<_>, _>>()?
+    };
+
+    let mut last_seq = 0i64;
+    for (seq, ts, event_type, severity, detail_enc, old_prev) in rows {
+        let new_detail_enc = if detail_enc.starts_with("unsealed:") {
+            detail_enc
+        } else {
+            let old_aad = detail_aad(seq, &old_prev);
+            let new_aad = detail_aad(seq, &prev_hash_hex);
+            let plain =
+                decrypt_v3_field_b64(&detail_enc, old_dek, CTX_AUDIT_CHAIN, old_aad.as_bytes())
+                    .unwrap_or_else(|_| {
+                        Zeroizing::new("<unreadable prior audit detail>".to_string())
+                    });
+            encrypt_v3_field_b64(&plain, new_dek, CTX_AUDIT_CHAIN, new_aad.as_bytes())?
+        };
+        let entry_hash_hex = compute_entry_hash_hex(
+            seq,
+            &ts,
+            &event_type,
+            &severity,
+            &new_detail_enc,
+            &prev_hash_hex,
+        );
+        let mac_hex = hex::encode(hmac_sha3_256(
+            new_mac_key.as_ref(),
+            entry_hash_hex.as_bytes(),
+        )?);
+        conn.execute(
+            "UPDATE security_audit_log
+             SET detail_enc = ?1, prev_hash_hex = ?2, entry_hash_hex = ?3, mac_hex = ?4
+             WHERE seq = ?5",
+            params![new_detail_enc, prev_hash_hex, entry_hash_hex, mac_hex, seq],
+        )?;
+        prev_hash_hex = entry_hash_hex;
+        last_seq = seq;
+    }
+
+    // Re-MAC acknowledgment watermark if present.
+    let ack_raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [SETTING_AUDIT_ACK_SEQ],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(ack_seq) = ack_raw.and_then(|s| s.trim().trim_matches('"').parse::<i64>().ok())
+        && ack_seq > 0
+    {
+        let msg = format!("ack_seq:{ack_seq}");
+        let ack_mac = hex::encode(hmac_sha3_256(new_mac_key.as_ref(), msg.as_bytes())?);
+        let json = serde_json::to_string(&ack_mac)
+            .map_err(|e| VaultError::Storage(format!("serialize rekeyed ack mac: {e}")))?;
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at)
+             VALUES (?1, ?2, CURRENT_TIMESTAMP)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+            params![SETTING_AUDIT_ACK_MAC, json],
+        )?;
+    }
+    Ok((last_seq, prev_hash_hex))
 }
 
 #[cfg(test)]

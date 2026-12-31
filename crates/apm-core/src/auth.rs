@@ -125,6 +125,12 @@ impl VaultSession {
         &self.pepper
     }
 
+    /// Replace the active keyring in memory after an atomic `FullKeyRotation`, zeroizing the old DEK.
+    pub fn replace_keys_in_memory(&mut self, new_keys: UnlockedVaultKeys) {
+        let mut old = std::mem::replace(&mut self.keys, new_keys);
+        let _ = old.vault_dek.zeroize_in_place();
+    }
+
     /// Creates a detached clone of this session (no `drop_wiped_observer`) so blocking KDF/export
     /// work can run inside `tokio::task::spawn_blocking` without holding `AppState` write locks.
     pub fn detached_clone(&self) -> Result<Self> {
@@ -214,6 +220,61 @@ impl VaultSession {
         );
 
         log_sensitive_operation("Create PQC Vault", true, &[("schema", "v2")]);
+        Ok(Self {
+            db,
+            keys,
+            pepper,
+            migrated_from_v1: false,
+            quarantined_count: 0,
+            is_duress: false,
+            drop_wiped_observer: None,
+        })
+    }
+
+    /// Initialize a brand-new mobile-tuned PQC vault (`Argon2id m=32 MiB, t=5, p=2`).
+    pub fn create_new_mobile(cfg: &AppConfig, master_password: &str) -> Result<Self> {
+        if master_password.chars().count() < cfg.security.password_min_length {
+            return Err(VaultError::Validation(format!(
+                "master password must be at least {} characters",
+                cfg.security.password_min_length
+            )));
+        }
+        let strength = crate::password_utils::calculate_password_strength(master_password);
+        if strength < cfg.security.password_min_strength {
+            return Err(VaultError::Validation(format!(
+                "master password too weak (score {strength}/100, minimum {})",
+                cfg.security.password_min_strength
+            )));
+        }
+
+        let db = Database::open(cfg.paths.db_path())?;
+        if db.has_master_auth()? {
+            return Err(VaultError::Authentication(
+                "vault is already initialized".into(),
+            ));
+        }
+
+        let pepper = load_or_create_pepper(&cfg.paths.pepper_file())?;
+        let phc = hash_master_password_argon2id(master_password)?;
+        let (keys, sealed) = UnlockedVaultKeys::generate_new_mobile(master_password, &pepper)?;
+
+        let salt_bytes = Zeroizing::new(random_bytes::<32>()?);
+        let salt_hex = Zeroizing::new(hex::encode(*salt_bytes));
+        db.save_auth_and_keys_atomic(
+            phc.as_bytes(),
+            &*salt_bytes,
+            &sealed,
+            Some(("salt", salt_hex.as_str())),
+        )?;
+        let _ = append_sealed_audit_event(
+            &db,
+            &keys.vault_dek,
+            "VAULT_CREATED",
+            "info",
+            "Post-Quantum mobile vault initialized",
+        );
+
+        log_sensitive_operation("Create PQC Vault (Mobile)", true, &[("kdf", "32MiB")]);
         Ok(Self {
             db,
             keys,
@@ -315,6 +376,9 @@ impl VaultSession {
                 None
             }
         } else {
+            // Timing flatten: run one dummy Argon2id derivation when no `decoy.db` exists
+            // so total unlock latency does not reveal whether Duress is configured.
+            let _ = apm_crypto::kdf::verify_argon2_phc(master_password, hash_str);
             None
         };
 
@@ -356,6 +420,34 @@ impl VaultSession {
         Err(VaultError::Authentication(
             "incorrect master password".into(),
         ))
+    }
+
+    /// Shamir recovery unlock supporting optional password reset (`None` = TOTP bypass only).
+    pub fn unlock_from_verified_recovery_optional_reset(
+        db: Database,
+        keys: UnlockedVaultKeys,
+        cfg: &AppConfig,
+        optional_new_password: Option<&str>,
+    ) -> Result<Self> {
+        match optional_new_password {
+            Some(new_pw) => Self::unlock_from_verified_recovery(db, keys, cfg, new_pw),
+            None => {
+                let pepper = load_existing_pepper(&cfg.paths.pepper_file())?;
+                log_security_event(
+                    "Vault Unlocked via Shamir Recovery (TOTP Bypass, Password Unchanged)",
+                    &[("mode", "recovery-slot-bypass")],
+                );
+                Ok(Self {
+                    db,
+                    keys,
+                    pepper,
+                    migrated_from_v1: false,
+                    quarantined_count: 0,
+                    is_duress: false,
+                    drop_wiped_observer: None,
+                })
+            }
+        }
     }
 
     pub fn unlock_from_verified_recovery(
@@ -431,8 +523,12 @@ impl VaultSession {
                 "new master password too weak ({strength}/100, min {min_strength})"
             )));
         }
-        if !self.is_duress
-            && let Some(db_file) = self.db.db_file_path()?
+        if self.is_duress {
+            return Err(VaultError::Authentication(
+                "current master password is incorrect".into(),
+            ));
+        }
+        if let Some(db_file) = self.db.db_file_path()?
             && let Some(data_dir) = db_file.parent()
         {
             let decoy_path = data_dir.join("decoy.db");

@@ -1,0 +1,568 @@
+package com.nullkey.vault
+
+import android.os.Bundle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
+import com.nullkey.vault.qr.QrScannerScreen
+import com.nullkey.vault.security.FlagSecureHelper
+import com.nullkey.vault.ui.components.AdaptiveNavRail
+import com.nullkey.vault.ui.components.FloatingPillBottomBar
+import com.nullkey.vault.ui.components.MainTab
+import com.nullkey.vault.sync.LanSyncCoordinator
+import com.nullkey.vault.sync.SyncOpResult
+import com.nullkey.vault.ui.screens.AutofillSetupScreen
+import com.nullkey.vault.ui.screens.BootstrapCommitDialog
+import com.nullkey.vault.ui.screens.CreateEditItemScreen
+import com.nullkey.vault.ui.screens.DesktopSyncScreen
+import com.nullkey.vault.ui.screens.DeviceWarningsScreen
+import com.nullkey.vault.ui.screens.DuressSetupScreen
+import com.nullkey.vault.ui.screens.IncomingRotationWizardDialog
+import com.nullkey.vault.ui.screens.ItemDetailScreen
+import com.nullkey.vault.ui.screens.LockedShamirRecoveryScreen
+import com.nullkey.vault.ui.screens.OnboardingScreen
+import com.nullkey.vault.ui.screens.PasswordRotationScreen
+import com.nullkey.vault.ui.screens.PepperExportScreen
+import com.nullkey.vault.ui.screens.ProfilesScreen
+import com.nullkey.vault.ui.screens.QuantumSafeHomeScreen
+import com.nullkey.vault.ui.screens.QuantumSafePreviewScreen
+import com.nullkey.vault.ui.screens.SecurityHubScreen
+import com.nullkey.vault.ui.screens.SettingsScreen
+import com.nullkey.vault.ui.screens.ShamirKitScreen
+import com.nullkey.vault.ui.screens.ShareAdminScreen
+import com.nullkey.vault.ui.screens.Step2ChallengeScreen
+import com.nullkey.vault.ui.screens.TotpScreen
+import com.nullkey.vault.ui.screens.TrashScreen
+import com.nullkey.vault.ui.screens.TwofaAndRecoveryScreen
+import com.nullkey.vault.ui.screens.TwofaDowngradeConfirmDialog
+import com.nullkey.vault.ui.screens.UnlockScreen
+import com.nullkey.vault.ui.screens.UtilitiesScreen
+import com.nullkey.vault.ui.screens.VaultHomeScreen
+import com.nullkey.vault.ui.theme.NullKeyTheme
+import kotlinx.coroutines.launch
+import uniffi.apm_mobile_ffi.BootstrapResultView
+import uniffi.apm_mobile_ffi.QsafeEntryView
+import uniffi.apm_mobile_ffi.VaultItemSummaryView
+
+private sealed interface OverlayRoute {
+    data class Detail(val summary: VaultItemSummaryView) : OverlayRoute
+    data class Edit(val category: String, val existing: VaultItemSummaryView?) : OverlayRoute
+    data class QrScan(val purpose: String) : OverlayRoute
+    data object DeviceWarnings : OverlayRoute
+    data object Trash : OverlayRoute
+    data object Rotation : OverlayRoute
+    data object Twofa : OverlayRoute
+    data object Shamir : OverlayRoute
+    data object LockedShamir : OverlayRoute
+    data object Duress : OverlayRoute
+    data object Profiles : OverlayRoute
+    data object PepperExport : OverlayRoute
+    data object AutofillSetup : OverlayRoute
+    data object Sync : OverlayRoute
+    data object QuantumSafe : OverlayRoute
+    data class QuantumSafePreview(val safeId: String, val entry: QsafeEntryView) : OverlayRoute
+    data object ShareAdmin : OverlayRoute
+    data object Utilities : OverlayRoute
+}
+
+/**
+ * Single-Activity host extending [FragmentActivity] (required for `BiometricPrompt` Class 3):
+ * - Enforces `FLAG_SECURE` + `setRecentsScreenshotEnabled(false)` (API 33+).
+ * - Forced edge-to-edge + Predictive Back (`BackHandler`).
+ * - Adaptive `WindowSizeClass`-style chrome (`FloatingPillBottomBar` on phones, `AdaptiveNavRail` >= 600dp).
+ */
+class MainActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val container = (application as NullKeyApp).container
+        enableEdgeToEdge()
+        FlagSecureHelper.applyToActivity(this, true)
+
+        setContent {
+            val isUnlocked by container.isUnlocked.collectAsState()
+            val epoch by container.sessionEpoch.collectAsState()
+            val settings by container.settings.collectAsState()
+            val snackbarHostState = remember { SnackbarHostState() }
+            val scope = rememberCoroutineScope()
+
+            LaunchedEffect(settings.captureProtection) {
+                FlagSecureHelper.applyToActivity(this@MainActivity, settings.captureProtection)
+            }
+
+            val authStatus = remember(isUnlocked, epoch) {
+                runCatching { container.engine.authStatus() }.getOrNull()
+            }
+
+            var selectedTab by remember { mutableStateOf(MainTab.VAULT) }
+            var overlay by remember { mutableStateOf<OverlayRoute?>(null) }
+            var pendingStep2Epoch by remember { mutableStateOf<ULong?>(null) }
+            var pendingBootstrap by remember { mutableStateOf<BootstrapResultView?>(null) }
+            var showTwofaDowngradeModal by remember { mutableStateOf(false) }
+            var globalRotationConflict by remember { mutableStateOf<String?>(null) }
+            val syncCoordinator = remember(container) { LanSyncCoordinator(container) }
+
+            LaunchedEffect(isUnlocked, epoch) {
+                if (isUnlocked) {
+                    val ov = runCatching { container.engine.getSyncOverview(epoch) }.getOrNull()
+                    if (ov?.pendingTwofaDowngrade == true) {
+                        showTwofaDowngradeModal = true
+                    }
+                }
+            }
+
+            var pendingShortcut by remember { mutableStateOf(intent?.getStringExtra("nullkey_shortcut")) }
+
+            LaunchedEffect(isUnlocked, pendingShortcut) {
+                if (!isUnlocked) return@LaunchedEffect
+                when (pendingShortcut) {
+                    "scan_totp" -> {
+                        overlay = OverlayRoute.QrScan("totp")
+                        pendingShortcut = null
+                    }
+                    "new_login" -> {
+                        overlay = OverlayRoute.Edit("password", null)
+                        pendingShortcut = null
+                    }
+                    "search" -> {
+                        selectedTab = MainTab.VAULT
+                        pendingShortcut = null
+                    }
+                }
+            }
+
+            BackHandler(enabled = overlay != null) {
+                overlay = null
+            }
+
+            fun copySensitive(label: String, secretBytes: ByteArray) {
+                val clearSecs = settings.clipboardClearSecs.toLong()
+                container.clipboardShield.copySensitive(label, secretBytes, clearSecs)
+                scope.launch {
+                    val msg = if (clearSecs > 0L) {
+                        "Copied $label — Clears in ${clearSecs}s"
+                    } else {
+                        "Copied $label"
+                    }
+                    val res = snackbarHostState.showSnackbar(
+                        message = msg,
+                        actionLabel = "Clear",
+                        duration = SnackbarDuration.Short,
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        container.clipboardShield.clearNow()
+                    }
+                }
+            }
+
+            NullKeyTheme(
+                themeMode = settings.themeMode,
+                oledDark = settings.oledDark,
+                useDynamicColor = settings.useDynamicColor,
+            ) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    Scaffold(
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                        ) {
+                            when {
+                                !isUnlocked && overlay is OverlayRoute.QrScan -> {
+                                    QrScannerScreen(
+                                        container = container,
+                                        title = "Scan Desktop Pair QR",
+                                        helperHint = "Zero-cloud `nk-lan-p2p v2` pairing (`ML-KEM-1024 + X25519`).",
+                                        onDecoded = { qrJson ->
+                                            overlay = null
+                                            scope.launch {
+                                                when (val res = syncCoordinator.bootstrapFromQr(qrJson, "Desktop Peer", "Desktop Vault")) {
+                                                    is SyncOpResult.Success -> {
+                                                        pendingBootstrap = res.value
+                                                    }
+                                                    is SyncOpResult.RotationConflict -> {
+                                                        globalRotationConflict = res.message
+                                                    }
+                                                    is SyncOpResult.ProfileMismatch -> {
+                                                        snackbarHostState.showSnackbar(res.message)
+                                                    }
+                                                    is SyncOpResult.Cancelled -> {
+                                                        snackbarHostState.showSnackbar("Pairing cancelled.")
+                                                    }
+                                                    is SyncOpResult.Failure -> {
+                                                        snackbarHostState.showSnackbar(res.message)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                !isUnlocked && authStatus?.hasVault != true -> {
+                                    OnboardingScreen(
+                                        container = container,
+                                        onUnlocked = { container.onVaultUnlocked(it) },
+                                        onOpenQrPair = { overlay = OverlayRoute.QrScan("pair") },
+                                    )
+                                }
+                                !isUnlocked && pendingStep2Epoch != null -> {
+                                    Step2ChallengeScreen(
+                                        container = container,
+                                        pendingEpoch = pendingStep2Epoch!!,
+                                        cooldownRemainingSecs = authStatus?.step2CooldownRemainingSecs ?: 0uL,
+                                        onVerified = {
+                                            pendingStep2Epoch = null
+                                            container.onVaultUnlocked(it)
+                                        },
+                                        onCancel = {
+                                            pendingStep2Epoch = null
+                                            container.lockVault()
+                                        },
+                                    )
+                                }
+                                !isUnlocked && overlay is OverlayRoute.LockedShamir -> {
+                                    LockedShamirRecoveryScreen(
+                                        container = container,
+                                        onUnlocked = {
+                                            overlay = null
+                                            container.onVaultUnlocked(it)
+                                        },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                !isUnlocked -> {
+                                    UnlockScreen(
+                                        container = container,
+                                        cooldownRemainingSecs = authStatus?.step2CooldownRemainingSecs ?: 0uL,
+                                        onUnlocked = { container.onVaultUnlocked(it) },
+                                        onStep2Required = { pendingStep2Epoch = it },
+                                        onOpenShamirRecovery = { overlay = OverlayRoute.LockedShamir },
+                                    )
+                                }
+                                overlay is OverlayRoute.Detail -> {
+                                    val detail = overlay as OverlayRoute.Detail
+                                    ItemDetailScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        summary = detail.summary,
+                                        onCopySensitive = ::copySensitive,
+                                        onEdit = { overlay = OverlayRoute.Edit(it.category, it) },
+                                        onDeleted = { overlay = null },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.Edit -> {
+                                    val edit = overlay as OverlayRoute.Edit
+                                    CreateEditItemScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        category = edit.category,
+                                        existing = edit.existing,
+                                        onSaved = { overlay = null },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.QrScan -> {
+                                    val qrRoute = overlay as OverlayRoute.QrScan
+                                    if (qrRoute.purpose == "sync") {
+                                        QrScannerScreen(
+                                            container = container,
+                                            title = "Scan Desktop Sync QR",
+                                            helperHint = "Point at the temporary LAN sync QR on NullKey Desktop.",
+                                            onDecoded = { qrJson ->
+                                                overlay = OverlayRoute.Sync
+                                                scope.launch {
+                                                    when (val res = syncCoordinator.syncWithQr(epoch, qrJson)) {
+                                                        is SyncOpResult.Success -> {
+                                                            val s = res.value
+                                                            if (s.twofaDowngradePending) {
+                                                                showTwofaDowngradeModal = true
+                                                            }
+                                                            snackbarHostState.showSnackbar(
+                                                                "Synced with ${s.peerDeviceId} (sent ${s.itemsSent}, recv ${s.itemsReceived})",
+                                                            )
+                                                        }
+                                                        is SyncOpResult.RotationConflict -> {
+                                                            globalRotationConflict = res.message
+                                                        }
+                                                        is SyncOpResult.ProfileMismatch -> {
+                                                            snackbarHostState.showSnackbar(res.message)
+                                                        }
+                                                        is SyncOpResult.Cancelled -> {
+                                                            snackbarHostState.showSnackbar("Sync cancelled.")
+                                                        }
+                                                        is SyncOpResult.Failure -> {
+                                                            snackbarHostState.showSnackbar(res.message)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onBack = { overlay = OverlayRoute.Sync },
+                                        )
+                                    } else {
+                                        QrScannerScreen(
+                                            container = container,
+                                            title = "Scan Authenticator QR",
+                                            helperHint = "Point at an otpauth://totp/ QR code (100% offline).",
+                                            onDecoded = { raw ->
+                                                val rawBytes = raw.encodeToByteArray()
+                                                try {
+                                                    val label = raw.substringAfter("totp/", "Authenticator")
+                                                        .substringBefore("?")
+                                                        .ifBlank { "Authenticator" }
+                                                    container.engine.addTotpFromUri(epoch, label, "", rawBytes.copyOf(), false)
+                                                    overlay = null
+                                                    selectedTab = MainTab.TOTP
+                                                } catch (t: Throwable) {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar(t.message ?: "Invalid TOTP QR")
+                                                    }
+                                                    overlay = null
+                                                } finally {
+                                                    rawBytes.fill(0)
+                                                }
+                                            },
+                                            onBack = { overlay = null },
+                                        )
+                                    }
+                                }
+                                overlay is OverlayRoute.DeviceWarnings -> {
+                                    DeviceWarningsScreen(onBack = { overlay = null })
+                                }
+                                overlay is OverlayRoute.Trash -> {
+                                    TrashScreen(container = container, epoch = epoch, onBack = { overlay = null })
+                                }
+                                overlay is OverlayRoute.Rotation -> {
+                                    PasswordRotationScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        captureProtection = settings.captureProtection,
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.Twofa -> {
+                                    TwofaAndRecoveryScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        captureProtection = settings.captureProtection,
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.Shamir -> {
+                                    ShamirKitScreen(container = container, epoch = epoch, onBack = { overlay = null })
+                                }
+                                overlay is OverlayRoute.Duress -> {
+                                    DuressSetupScreen(container = container, epoch = epoch, onBack = { overlay = null })
+                                }
+                                overlay is OverlayRoute.Profiles -> {
+                                    ProfilesScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        onSwitchedProfile = { overlay = null },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.PepperExport -> {
+                                    PepperExportScreen(container = container, epoch = epoch, onBack = { overlay = null })
+                                }
+                                overlay is OverlayRoute.AutofillSetup -> {
+                                    AutofillSetupScreen(container = container, epoch = epoch, onBack = { overlay = null })
+                                }
+                                overlay is OverlayRoute.Sync -> {
+                                    DesktopSyncScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        captureProtection = settings.captureProtection,
+                                        onOpenQrSync = { overlay = OverlayRoute.QrScan("sync") },
+                                        onOpenPepperExport = { overlay = OverlayRoute.PepperExport },
+                                        onTwofaDowngradeDetected = { showTwofaDowngradeModal = true },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.QuantumSafe -> {
+                                    QuantumSafeHomeScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        captureProtection = settings.captureProtection,
+                                        onOpenPreview = { sid, entry ->
+                                            overlay = OverlayRoute.QuantumSafePreview(sid, entry)
+                                        },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.QuantumSafePreview -> {
+                                    val prev = overlay as OverlayRoute.QuantumSafePreview
+                                    QuantumSafePreviewScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        safeId = prev.safeId,
+                                        entry = prev.entry,
+                                        onBack = { overlay = OverlayRoute.QuantumSafe },
+                                    )
+                                }
+                                overlay is OverlayRoute.ShareAdmin -> {
+                                    ShareAdminScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        captureProtection = settings.captureProtection,
+                                        onCopySensitive = ::copySensitive,
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.Utilities -> {
+                                    UtilitiesScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                else -> {
+                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                        val isWide = maxWidth >= 600.dp
+                                        Row(modifier = Modifier.fillMaxSize()) {
+                                            if (isWide) {
+                                                AdaptiveNavRail(
+                                                    selected = selectedTab,
+                                                    onSelect = { selectedTab = it },
+                                                )
+                                            }
+                                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                                when (selectedTab) {
+                                                    MainTab.VAULT -> VaultHomeScreen(
+                                                        container = container,
+                                                        epoch = epoch,
+                                                        strictOffline = settings.strictOfflineMode,
+                                                        captureProtection = settings.captureProtection,
+                                                        onOpenDetail = { overlay = OverlayRoute.Detail(it) },
+                                                        onOpenCreate = { overlay = OverlayRoute.Edit(it, null) },
+                                                        onOpenTrash = { overlay = OverlayRoute.Trash },
+                                                    )
+                                                    MainTab.TOTP -> TotpScreen(
+                                                        container = container,
+                                                        epoch = epoch,
+                                                        captureProtection = settings.captureProtection,
+                                                        onCopySensitive = ::copySensitive,
+                                                        onOpenQrScanner = { overlay = OverlayRoute.QrScan("totp") },
+                                                    )
+                                                    MainTab.SECURITY -> SecurityHubScreen(
+                                                        container = container,
+                                                        epoch = epoch,
+                                                    )
+                                                    MainTab.SETTINGS -> SettingsScreen(
+                                                        container = container,
+                                                        epoch = epoch,
+                                                        onOpenRotation = { overlay = OverlayRoute.Rotation },
+                                                        onOpenTwofa = { overlay = OverlayRoute.Twofa },
+                                                        onOpenShamir = { overlay = OverlayRoute.Shamir },
+                                                        onOpenDuress = { overlay = OverlayRoute.Duress },
+                                                        onOpenProfiles = { overlay = OverlayRoute.Profiles },
+                                                        onOpenPepperExport = { overlay = OverlayRoute.PepperExport },
+                                                        onOpenAutofillSetup = { overlay = OverlayRoute.AutofillSetup },
+                                                        onOpenSync = { overlay = OverlayRoute.Sync },
+                                                        onOpenQuantumSafe = { overlay = OverlayRoute.QuantumSafe },
+                                                        onOpenShareAdmin = { overlay = OverlayRoute.ShareAdmin },
+                                                        onOpenUtilities = { overlay = OverlayRoute.Utilities },
+                                                        onOpenDeviceWarnings = { overlay = OverlayRoute.DeviceWarnings },
+                                                        onOpenTrash = { overlay = OverlayRoute.Trash },
+                                                        onLockNow = {
+                                                            overlay = null
+                                                            pendingStep2Epoch = null
+                                                            container.lockVault()
+                                                        },
+                                                    )
+                                                }
+                                                if (!isWide) {
+                                                    FloatingPillBottomBar(
+                                                        selected = selectedTab,
+                                                        onSelect = { selectedTab = it },
+                                                        modifier = Modifier.align(Alignment.BottomCenter),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        pendingBootstrap?.let { staged ->
+                            BootstrapCommitDialog(
+                                captureProtection = settings.captureProtection,
+                                staged = staged,
+                                onCommit = { pwBytes ->
+                                    scope.launch {
+                                        when (val res = syncCoordinator.commitBootstrap(staged.stagingId, pwBytes)) {
+                                            is SyncOpResult.Success -> {
+                                                pendingBootstrap = null
+                                                container.onVaultUnlocked(res.value.sessionEpoch)
+                                                snackbarHostState.showSnackbar("Paired & unlocked '${staged.profileName}'.")
+                                            }
+                                            is SyncOpResult.Failure -> {
+                                                snackbarHostState.showSnackbar(res.message)
+                                            }
+                                            else -> {
+                                                snackbarHostState.showSnackbar("Pairing verification cancelled.")
+                                            }
+                                        }
+                                    }
+                                },
+                                onDiscard = {
+                                    pendingBootstrap = null
+                                    scope.launch { syncCoordinator.discardBootstrap(staged.stagingId) }
+                                },
+                            )
+                        }
+
+                        if (isUnlocked && showTwofaDowngradeModal) {
+                            TwofaDowngradeConfirmDialog(
+                                container = container,
+                                epoch = epoch,
+                                captureProtection = settings.captureProtection,
+                                onResolved = { msg ->
+                                    showTwofaDowngradeModal = false
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                                onDismiss = { showTwofaDowngradeModal = false },
+                            )
+                        }
+
+                        globalRotationConflict?.let { msg ->
+                            IncomingRotationWizardDialog(
+                                captureProtection = settings.captureProtection,
+                                conflictMessage = msg,
+                                onStartRepair = {
+                                    globalRotationConflict = null
+                                    overlay = OverlayRoute.QrScan(if (isUnlocked) "sync" else "pair")
+                                },
+                                onDismiss = { globalRotationConflict = null },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -310,15 +310,74 @@ pub fn save_card(db: &Database, vault_dek: &[u8; 32], input: CardInput<'_>) -> R
         &card_aad("notes", &row_id),
     )?;
 
+    let is_v3 = crate::sync_delta::is_v3_conn(&tx);
     if is_update {
-        let affected = tx.execute(
-            "UPDATE vault_cards
-             SET enc_title = ?1, title_blind_idx = ?2, enc_brand = ?3, enc_last4 = ?4,
-                 enc_cardholder = ?5, enc_number = ?6, enc_exp_month = ?7, enc_exp_year = ?8,
-                 enc_cvv = ?9, enc_pin = ?10, enc_notes = ?11, crypto_version = 3,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?12",
+        let affected = if is_v3 {
+            let hlc = crate::sync_delta::fallback_hlc_now();
+            tx.execute(
+                "UPDATE vault_cards
+                 SET enc_title = ?1, title_blind_idx = ?2, enc_brand = ?3, enc_last4 = ?4,
+                     enc_cardholder = ?5, enc_number = ?6, enc_exp_month = ?7, enc_exp_year = ?8,
+                     enc_cvv = ?9, enc_pin = ?10, enc_notes = ?11, crypto_version = 3,
+                     updated_at = CURRENT_TIMESTAMP,
+                     base_hlc = updated_hlc, updated_hlc = ?12, sync_rev = sync_rev + 1
+                 WHERE id = ?13",
+                params![
+                    enc_title,
+                    blind_idx,
+                    enc_brand,
+                    enc_last4,
+                    enc_cardholder,
+                    enc_number,
+                    enc_exp_month,
+                    enc_exp_year,
+                    enc_cvv,
+                    enc_pin,
+                    enc_notes,
+                    hlc,
+                    row_id
+                ],
+            )?
+        } else {
+            tx.execute(
+                "UPDATE vault_cards
+                 SET enc_title = ?1, title_blind_idx = ?2, enc_brand = ?3, enc_last4 = ?4,
+                     enc_cardholder = ?5, enc_number = ?6, enc_exp_month = ?7, enc_exp_year = ?8,
+                     enc_cvv = ?9, enc_pin = ?10, enc_notes = ?11, crypto_version = 3,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?12",
+                params![
+                    enc_title,
+                    blind_idx,
+                    enc_brand,
+                    enc_last4,
+                    enc_cardholder,
+                    enc_number,
+                    enc_exp_month,
+                    enc_exp_year,
+                    enc_cvv,
+                    enc_pin,
+                    enc_notes,
+                    row_id
+                ],
+            )?
+        };
+        if affected == 0 {
+            return Err(VaultError::NotFound(format!("card id={row_id} not found")));
+        }
+    } else if is_v3 {
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        tx.execute(
+            "INSERT INTO vault_cards (
+                id, sync_uuid, enc_title, title_blind_idx, enc_brand, enc_last4, enc_cardholder,
+                enc_number, enc_exp_month, enc_exp_year, enc_cvv, enc_pin, enc_notes,
+                crypto_version, created_at, updated_at, updated_hlc, sync_rev
+             ) VALUES (
+                ?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 3,
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?13, 1
+             )",
             params![
+                row_id,
                 enc_title,
                 blind_idx,
                 enc_brand,
@@ -330,12 +389,9 @@ pub fn save_card(db: &Database, vault_dek: &[u8; 32], input: CardInput<'_>) -> R
                 enc_cvv,
                 enc_pin,
                 enc_notes,
-                row_id
+                hlc
             ],
         )?;
-        if affected == 0 {
-            return Err(VaultError::NotFound(format!("card id={row_id} not found")));
-        }
     } else {
         tx.execute(
             "INSERT INTO vault_cards (

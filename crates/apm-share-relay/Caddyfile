@@ -1,0 +1,19 @@
+# Automatic HTTPS (TLS 1.3 / Let's Encrypt) reverse proxy for self-hosted `apm-share-relay`.
+# Replace `RELAY_DOMAIN` via environment variable (`RELAY_DOMAIN=share.example.com`).
+
+{$RELAY_DOMAIN:localhost} {
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	reverse_proxy relay:8080 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

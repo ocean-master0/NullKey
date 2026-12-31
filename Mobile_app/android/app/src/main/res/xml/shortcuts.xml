@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="sc_search"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/sc_search_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.nullkey.vault"
+            android:targetClass="com.nullkey.vault.MainActivity">
+            <extra android:name="nullkey_shortcut" android:value="search" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="sc_scan_totp"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/sc_scan_totp_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.nullkey.vault"
+            android:targetClass="com.nullkey.vault.MainActivity">
+            <extra android:name="nullkey_shortcut" android:value="scan_totp" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="sc_new_login"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/sc_new_login_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.nullkey.vault"
+            android:targetClass="com.nullkey.vault.MainActivity">
+            <extra android:name="nullkey_shortcut" android:value="new_login" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="sc_lock_now"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/sc_lock_now_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.nullkey.vault"
+            android:targetClass="com.nullkey.vault.tiles.LockShortcutActivity" />
+    </shortcut>
+</shortcuts>

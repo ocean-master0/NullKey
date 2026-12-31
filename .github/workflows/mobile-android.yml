@@ -1,0 +1,398 @@
+name: Mobile Android CI (M1+)
+
+on:
+  push:
+    branches: ["mobile/v1", "main"]
+    tags: ["mobile-v*"]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/apm-crypto/**"
+      - "crates/apm-core/**"
+      - "crates/apm-services/**"
+      - "crates/wasm-share/**"
+      - "crates/apm-share-relay/**"
+      - "crates/apm-mobile-ffi/**"
+      - "Mobile_app/android/**"
+      - ".github/workflows/mobile-android.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/apm-crypto/**"
+      - "crates/apm-core/**"
+      - "crates/apm-services/**"
+      - "crates/wasm-share/**"
+      - "crates/apm-share-relay/**"
+      - "crates/apm-mobile-ffi/**"
+      - "Mobile_app/android/**"
+      - ".github/workflows/mobile-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-mobile-check:
+    name: Rust Mobile Core & FFI Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify vendored AAR checksums
+        run: |
+          cd Mobile_app/android/vendor-maven
+          sha256sum -c SHA256SUMS
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Verify apm-services mobile feature isolation
+        run: cargo check -p apm-services --no-default-features --features mobile
+
+      - name: Clippy mobile FFI, services & share relay
+        run: |
+          cargo clippy -p apm-services --no-default-features --features mobile --all-targets -- -D warnings
+          cargo clippy -p apm-mobile-ffi --all-targets -- -D warnings
+          cargo clippy -p apm-share-relay --all-targets -- -D warnings
+          cargo clippy -p wasm-share --all-targets -- -D warnings
+
+      - name: Run Rust unit tests (crypto, core sync_delta/sync_merge/full_rotation, mobile services, wasm-share, relay, FFI)
+        run: |
+          cargo test -p apm-crypto
+          cargo test -p apm-core -- sync_delta sync_merge full_rotation recovery_codes local_state
+          cargo test -p apm-services --no-default-features --features mobile --lib
+          cargo test -p wasm-share
+          cargo test -p apm-share-relay
+          cargo test -p apm-mobile-ffi
+
+  fdroid-offline-repro-check:
+    name: F-Droid Offline Cargo Vendor & Gradle Gate
+    needs: rust-mobile-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify vendored AAR checksums
+        run: |
+          cd Mobile_app/android/vendor-maven
+          sha256sum -c SHA256SUMS
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platforms & NDK r28
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          sdkmanager "platforms;android-37.1" || sdkmanager "platforms;android-37" || true
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Vendor Rust crates & build arm64-v8a strictly --offline
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src"
+        run: |
+          mkdir -p .cargo-fdroid
+          cargo vendor --locked vendor-rust > .cargo-fdroid/config.toml
+          CARGO_HOME="$GITHUB_WORKSPACE/.cargo-fdroid-home" \
+            cargo --config .cargo-fdroid/config.toml ndk --platform 29 -t arm64-v8a \
+            build --offline --locked --profile mobile-release -p apm-mobile-ffi
+          cargo run --config .cargo-fdroid/config.toml --offline --locked \
+            -p apm-mobile-ffi --features bindgen --bin uniffi-bindgen -- \
+            generate --library target/aarch64-linux-android/mobile-release/libapm_mobile_ffi.so \
+            --language kotlin \
+            --out-dir Mobile_app/android/app/src/main/java
+          LLVM_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p Mobile_app/android/app/src/main/jniLibs/arm64-v8a
+          "$LLVM_BIN/llvm-strip" --strip-unneeded \
+            -o Mobile_app/android/app/src/main/jniLibs/arm64-v8a/libapm_mobile_ffi.so \
+            target/aarch64-linux-android/mobile-release/libapm_mobile_ffi.so
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Warm Gradle cache then verify --offline assembleFdroidRelease
+        run: |
+          gradle -p Mobile_app/android assembleFdroidRelease --dry-run
+          gradle -p Mobile_app/android --offline assembleFdroidRelease -Pfdroid=true
+          rm -rf vendor-rust .cargo-fdroid
+
+  android-ndk-and-apk:
+    name: NDK r28 Build, 16 KB ELF Gate & APKs
+    needs: rust-mobile-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify vendored AAR checksums
+        run: |
+          cd Mobile_app/android/vendor-maven
+          sha256sum -c SHA256SUMS
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platforms & NDK r28
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          sdkmanager "platforms;android-37.1" || sdkmanager "platforms;android-37" || true
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Cross-compile libapm_mobile_ffi.so (mobile-release, unstripped)
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src"
+        run: |
+          cargo ndk --platform 29 -t arm64-v8a -t x86_64 \
+            build --profile mobile-release -p apm-mobile-ffi
+
+      - name: Generate UniFFI Kotlin bindings
+        run: |
+          cargo run -p apm-mobile-ffi --features bindgen --bin uniffi-bindgen -- \
+            generate --library target/aarch64-linux-android/mobile-release/libapm_mobile_ffi.so \
+            --language kotlin \
+            --out-dir Mobile_app/android/app/src/main/java
+
+      - name: Archive unstripped native symbols for ndk-stack
+        uses: actions/upload-artifact@v4
+        with:
+          name: unstripped-android-so-${{ github.sha }}
+          path: |
+            target/aarch64-linux-android/mobile-release/libapm_mobile_ffi.so
+            target/x86_64-linux-android/mobile-release/libapm_mobile_ffi.so
+          retention-days: 30
+
+      - name: Strip .so into jniLibs & enforce 16 KB ELF + symbol hygiene
+        run: |
+          LLVM_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p Mobile_app/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p Mobile_app/android/app/src/main/jniLibs/x86_64
+
+          "$LLVM_BIN/llvm-strip" --strip-unneeded \
+            -o Mobile_app/android/app/src/main/jniLibs/arm64-v8a/libapm_mobile_ffi.so \
+            target/aarch64-linux-android/mobile-release/libapm_mobile_ffi.so
+          "$LLVM_BIN/llvm-strip" --strip-unneeded \
+            -o Mobile_app/android/app/src/main/jniLibs/x86_64/libapm_mobile_ffi.so \
+            target/x86_64-linux-android/mobile-release/libapm_mobile_ffi.so
+
+          for abi in arm64-v8a x86_64; do
+            SO="Mobile_app/android/app/src/main/jniLibs/$abi/libapm_mobile_ffi.so"
+            echo "=== ELF LOAD alignment check ($abi) ==="
+            "$LLVM_BIN/llvm-objdump" -p "$SO" | grep -E "LOAD|align"
+            if "$LLVM_BIN/llvm-objdump" -p "$SO" | grep "LOAD" | grep -v "align 2\*\*14"; then
+              echo "ERROR: $SO has a LOAD segment not aligned to 16 KB (2**14)!"
+              exit 1
+            fi
+            echo "=== Verify JNI TLS verifier export ($abi) ==="
+            "$LLVM_BIN/nm" -D --defined-only "$SO" | grep "Java_com_nullkey_vault_NullKeyApp_initRustlsVerifier"
+          done
+
+          echo "=== Assert zero libc++_shared.so ==="
+          if find Mobile_app/android/app/src/main/jniLibs -name "libc++_shared.so" | grep .; then
+            echo "ERROR: libc++_shared.so must not be shipped!"
+            exit 1
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Build GitHub & F-Droid APKs + Debug AndroidTest APK
+        run: |
+          gradle -p Mobile_app/android \
+            lint testGithubDebugUnitTest \
+            assembleGithubRelease assembleFdroidRelease \
+            assembleGithubDebug assembleGithubDebugAndroidTest
+
+      - name: Verify arm64-v8a release APK size (< 30 MB) & manifest hygiene
+        run: |
+          APK=$(find Mobile_app/android/app/build/outputs/apk/github/release -name "*arm64-v8a*.apk" | head -n 1)
+          test -n "$APK"
+          SIZE_BYTES=$(stat -c%s "$APK")
+          echo "arm64-v8a release APK: $APK ($SIZE_BYTES bytes)"
+          test "$SIZE_BYTES" -lt 31457280
+
+          MERGED=$(find Mobile_app/android/app/build/intermediates/merged_manifests -name "AndroidManifest.xml" | grep -i githubRelease | head -n 1)
+          grep -q 'android:allowBackup="false"' "$MERGED"
+          ! grep -q 'MANAGE_EXTERNAL_STORAGE' "$MERGED"
+          ! grep -q 'SCHEDULE_EXACT_ALARM' "$MERGED"
+
+      - name: Upload debug & androidTest APKs for 16 KB emulator job
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apks-${{ github.sha }}
+          path: |
+            Mobile_app/android/app/build/outputs/apk/github/debug/*x86_64*.apk
+            Mobile_app/android/app/build/outputs/apk/androidTest/github/debug/*.apk
+          retention-days: 3
+
+  android-16kb-emulator:
+    name: Android 15 16 KB Page-Size Runtime Gate
+    needs: android-ndk-and-apk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download debug & androidTest APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: debug-apks-${{ github.sha }}
+          path: apks
+
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot 16 KB page-size emulator & run NativeBridgeSmokeTest
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis_ps16k
+          arch: x86_64
+          profile: pixel_6
+          script: |
+            PAGE_SIZE=$(adb shell getconf PAGE_SIZE | tr -d '\r')
+            echo "Emulator PAGE_SIZE=$PAGE_SIZE"
+            test "$PAGE_SIZE" = "16384"
+            APP_APK=$(find apks -path "*github/debug/*" -name "*x86_64*.apk" | head -n 1)
+            TEST_APK=$(find apks -path "*androidTest*" -name "*.apk" | head -n 1)
+            adb install -r "$APP_APK"
+            adb install -r "$TEST_APK"
+            adb shell am instrument -w com.nullkey.vault.test/androidx.test.runner.AndroidJUnitRunner
+
+  mobile-release-manifest:
+    name: Release Tag APKs & SHA-256 Manifest (mobile-v*)
+    needs: [android-ndk-and-apk, android-16kb-emulator]
+    if: startsWith(github.ref, 'refs/tags/mobile-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify vendored AAR checksums
+        run: |
+          cd Mobile_app/android/vendor-maven
+          sha256sum -c SHA256SUMS
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK & NDK r28
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          sdkmanager "platforms;android-37.1" || sdkmanager "platforms;android-37" || true
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Cross-compile libapm_mobile_ffi.so & strip for release
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src"
+        run: |
+          cargo ndk --platform 29 -t arm64-v8a -t x86_64 \
+            build --profile mobile-release -p apm-mobile-ffi
+          cargo run -p apm-mobile-ffi --features bindgen --bin uniffi-bindgen -- \
+            generate --library target/aarch64-linux-android/mobile-release/libapm_mobile_ffi.so \
+            --language kotlin \
+            --out-dir Mobile_app/android/app/src/main/java
+          LLVM_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p Mobile_app/android/app/src/main/jniLibs/arm64-v8a Mobile_app/android/app/src/main/jniLibs/x86_64
+          "$LLVM_BIN/llvm-strip" --strip-unneeded \
+            -o Mobile_app/android/app/src/main/jniLibs/arm64-v8a/libapm_mobile_ffi.so \
+            target/aarch64-linux-android/mobile-release/libapm_mobile_ffi.so
+          "$LLVM_BIN/llvm-strip" --strip-unneeded \
+            -o Mobile_app/android/app/src/main/jniLibs/x86_64/libapm_mobile_ffi.so \
+            target/x86_64-linux-android/mobile-release/libapm_mobile_ffi.so
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Decode production APK Sig v3 keystore (if secrets configured)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nullkey-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/nullkey-release.jks" >> "$GITHUB_ENV"
+            echo "Production APK Sig v3 keystore decoded to temporary runner path."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret missing — release APKs will use debug signing."
+          fi
+
+      - name: Build GitHub & F-Droid release APKs and generate SHA256SUMS
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle -p Mobile_app/android assembleGithubRelease assembleFdroidRelease
+          mkdir -p dist-mobile
+          cp Mobile_app/android/app/build/outputs/apk/github/release/*.apk dist-mobile/
+          cp Mobile_app/android/app/build/outputs/apk/fdroid/release/*.apk dist-mobile/
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          if [ -x "$APKSIGNER" ]; then
+            for apk in dist-mobile/*.apk; do
+              "$APKSIGNER" verify --print-certs "$apk"
+            done
+          fi
+          (cd dist-mobile && sha256sum *.apk > SHA256SUMS)
+          cat dist-mobile/SHA256SUMS
+
+      - name: Wipe temporary release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nullkey-release.jks"
+
+      - name: Upload release APKs & SHA256SUMS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nullkey-mobile-release-${{ github.ref_name }}
+          path: dist-mobile/*
+          retention-days: 90

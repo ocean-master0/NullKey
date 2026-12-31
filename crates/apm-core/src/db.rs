@@ -289,7 +289,12 @@ impl Database {
         Ok(())
     }
 
-    fn add_col_if_missing(conn: &Connection, table: &str, col: &str, ddl: &str) -> Result<()> {
+    pub(crate) fn add_col_if_missing(
+        conn: &Connection,
+        table: &str,
+        col: &str,
+        ddl: &str,
+    ) -> Result<()> {
         let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
         let existing: HashSet<String> = stmt
             .query_map([], |r| r.get::<_, String>(1))?
@@ -548,27 +553,35 @@ impl Database {
         if !has_table {
             return Ok(None);
         }
+        let has_epochs = Self::table_has_column(&conn, "vault_keys", "dek_epoch")?;
+        let sql = if has_epochs {
+            "SELECT kdf_algorithm, kdf_params_json, wrapped_dek_kek, mlkem1024_pk, x25519_pk,
+                    wrapped_pq_sk, mldsa65_vk, ed25519_vk, wrapped_sig_sk, wrapped_dek_pq,
+                    pwd_wrap_epoch, dek_epoch
+             FROM vault_keys WHERE id = 1"
+        } else {
+            "SELECT kdf_algorithm, kdf_params_json, wrapped_dek_kek, mlkem1024_pk, x25519_pk,
+                    wrapped_pq_sk, mldsa65_vk, ed25519_vk, wrapped_sig_sk, wrapped_dek_pq,
+                    1, 1
+             FROM vault_keys WHERE id = 1"
+        };
         let row = conn
-            .query_row(
-                "SELECT kdf_algorithm, kdf_params_json, wrapped_dek_kek, mlkem1024_pk, x25519_pk,
-                        wrapped_pq_sk, mldsa65_vk, ed25519_vk, wrapped_sig_sk, wrapped_dek_pq
-                 FROM vault_keys WHERE id = 1",
-                [],
-                |r| {
-                    Ok(SealedVaultKeyring {
-                        kdf_algorithm: r.get(0)?,
-                        kdf_params_json: r.get(1)?,
-                        wrapped_dek_kek: r.get(2)?,
-                        mlkem1024_pk: r.get(3)?,
-                        x25519_pk: r.get(4)?,
-                        wrapped_pq_sk: r.get(5)?,
-                        mldsa65_vk: r.get(6)?,
-                        ed25519_vk: r.get(7)?,
-                        wrapped_sig_sk: r.get(8)?,
-                        wrapped_dek_pq: r.get(9)?,
-                    })
-                },
-            )
+            .query_row(sql, [], |r| {
+                Ok(SealedVaultKeyring {
+                    kdf_algorithm: r.get(0)?,
+                    kdf_params_json: r.get(1)?,
+                    wrapped_dek_kek: r.get(2)?,
+                    mlkem1024_pk: r.get(3)?,
+                    x25519_pk: r.get(4)?,
+                    wrapped_pq_sk: r.get(5)?,
+                    mldsa65_vk: r.get(6)?,
+                    ed25519_vk: r.get(7)?,
+                    wrapped_sig_sk: r.get(8)?,
+                    wrapped_dek_pq: r.get(9)?,
+                    pwd_wrap_epoch: r.get::<_, i64>(10)?.max(1) as u64,
+                    dek_epoch: r.get::<_, i64>(11)?.max(1) as u64,
+                })
+            })
             .optional()?;
         Ok(row)
     }
@@ -578,40 +591,89 @@ impl Database {
         Self::save_vault_keys_on_conn(&conn, keys)
     }
 
+    fn table_has_column(conn: &Connection, table: &str, col: &str) -> Result<bool> {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let names = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        for n in names {
+            if n? == col {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(crate) fn save_vault_keys_on_conn(
         conn: &Connection,
         keys: &SealedVaultKeyring,
     ) -> Result<()> {
-        conn.execute(
-            "INSERT INTO vault_keys (
-                id, kdf_algorithm, kdf_params_json, wrapped_dek_kek, mlkem1024_pk, x25519_pk,
-                wrapped_pq_sk, mldsa65_vk, ed25519_vk, wrapped_sig_sk, wrapped_dek_pq, rotated_at
-             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, CURRENT_TIMESTAMP)
-             ON CONFLICT(id) DO UPDATE SET
-                kdf_algorithm = excluded.kdf_algorithm,
-                kdf_params_json = excluded.kdf_params_json,
-                wrapped_dek_kek = excluded.wrapped_dek_kek,
-                mlkem1024_pk = excluded.mlkem1024_pk,
-                x25519_pk = excluded.x25519_pk,
-                wrapped_pq_sk = excluded.wrapped_pq_sk,
-                mldsa65_vk = excluded.mldsa65_vk,
-                ed25519_vk = excluded.ed25519_vk,
-                wrapped_sig_sk = excluded.wrapped_sig_sk,
-                wrapped_dek_pq = excluded.wrapped_dek_pq,
-                rotated_at = CURRENT_TIMESTAMP",
-            params![
-                keys.kdf_algorithm,
-                keys.kdf_params_json,
-                keys.wrapped_dek_kek,
-                keys.mlkem1024_pk,
-                keys.x25519_pk,
-                keys.wrapped_pq_sk,
-                keys.mldsa65_vk,
-                keys.ed25519_vk,
-                keys.wrapped_sig_sk,
-                keys.wrapped_dek_pq,
-            ],
-        )?;
+        if Self::table_has_column(conn, "vault_keys", "dek_epoch")? {
+            conn.execute(
+                "INSERT INTO vault_keys (
+                    id, kdf_algorithm, kdf_params_json, wrapped_dek_kek, mlkem1024_pk, x25519_pk,
+                    wrapped_pq_sk, mldsa65_vk, ed25519_vk, wrapped_sig_sk, wrapped_dek_pq,
+                    pwd_wrap_epoch, dek_epoch, rotated_at
+                 ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, CURRENT_TIMESTAMP)
+                 ON CONFLICT(id) DO UPDATE SET
+                    kdf_algorithm = excluded.kdf_algorithm,
+                    kdf_params_json = excluded.kdf_params_json,
+                    wrapped_dek_kek = excluded.wrapped_dek_kek,
+                    mlkem1024_pk = excluded.mlkem1024_pk,
+                    x25519_pk = excluded.x25519_pk,
+                    wrapped_pq_sk = excluded.wrapped_pq_sk,
+                    mldsa65_vk = excluded.mldsa65_vk,
+                    ed25519_vk = excluded.ed25519_vk,
+                    wrapped_sig_sk = excluded.wrapped_sig_sk,
+                    wrapped_dek_pq = excluded.wrapped_dek_pq,
+                    pwd_wrap_epoch = excluded.pwd_wrap_epoch,
+                    dek_epoch = excluded.dek_epoch,
+                    rotated_at = CURRENT_TIMESTAMP",
+                params![
+                    keys.kdf_algorithm,
+                    keys.kdf_params_json,
+                    keys.wrapped_dek_kek,
+                    keys.mlkem1024_pk,
+                    keys.x25519_pk,
+                    keys.wrapped_pq_sk,
+                    keys.mldsa65_vk,
+                    keys.ed25519_vk,
+                    keys.wrapped_sig_sk,
+                    keys.wrapped_dek_pq,
+                    keys.pwd_wrap_epoch.max(1) as i64,
+                    keys.dek_epoch.max(1) as i64,
+                ],
+            )?;
+        } else {
+            conn.execute(
+                "INSERT INTO vault_keys (
+                    id, kdf_algorithm, kdf_params_json, wrapped_dek_kek, mlkem1024_pk, x25519_pk,
+                    wrapped_pq_sk, mldsa65_vk, ed25519_vk, wrapped_sig_sk, wrapped_dek_pq, rotated_at
+                 ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, CURRENT_TIMESTAMP)
+                 ON CONFLICT(id) DO UPDATE SET
+                    kdf_algorithm = excluded.kdf_algorithm,
+                    kdf_params_json = excluded.kdf_params_json,
+                    wrapped_dek_kek = excluded.wrapped_dek_kek,
+                    mlkem1024_pk = excluded.mlkem1024_pk,
+                    x25519_pk = excluded.x25519_pk,
+                    wrapped_pq_sk = excluded.wrapped_pq_sk,
+                    mldsa65_vk = excluded.mldsa65_vk,
+                    ed25519_vk = excluded.ed25519_vk,
+                    wrapped_sig_sk = excluded.wrapped_sig_sk,
+                    wrapped_dek_pq = excluded.wrapped_dek_pq,
+                    rotated_at = CURRENT_TIMESTAMP",
+                params![
+                    keys.kdf_algorithm,
+                    keys.kdf_params_json,
+                    keys.wrapped_dek_kek,
+                    keys.mlkem1024_pk,
+                    keys.x25519_pk,
+                    keys.wrapped_pq_sk,
+                    keys.mldsa65_vk,
+                    keys.ed25519_vk,
+                    keys.wrapped_sig_sk,
+                    keys.wrapped_dek_pq,
+                ],
+            )?;
+        }
         Ok(())
     }
 

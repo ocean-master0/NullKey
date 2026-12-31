@@ -17,7 +17,7 @@ ai-cuda = ["apm-services/ai-cuda"]
 [dependencies]
 apm-crypto = { path = "../../apm-crypto" }
 apm-core = { path = "../../apm-core" }
-apm-services = { path = "../../apm-services" }
+apm-services = { path = "../../apm-services", features = ["desktop-full"] }
 
 arboard = "3"
 base64 = "0.23.1"

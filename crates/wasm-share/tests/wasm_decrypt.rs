@@ -147,3 +147,36 @@ const fs = require('fs');
         "WASM unexpectedly accepted 0 iterations"
     );
 }
+
+#[test]
+fn v2_hkdf_and_pbkdf2_roundtrip_and_bounds() {
+    use wasm_share::{
+        MAX_SHARE_V2_PBKDF2_ITERATIONS, decrypt_share_blob_v2_hkdf, decrypt_share_blob_v2_pbkdf2,
+        encrypt_share_blob_v2_hkdf, encrypt_share_blob_v2_pbkdf2,
+    };
+
+    let salt = [0x55u8; 24];
+    let nonce = [0x66u8; 12];
+    let frag = [0x77u8; 32];
+    let msg = "api-token-hkdf-v2-secret";
+
+    let ct = encrypt_share_blob_v2_hkdf(msg, &frag, &salt, &nonce).unwrap();
+    let pt = decrypt_share_blob_v2_hkdf(&ct, &frag, &salt).unwrap();
+    assert_eq!(pt.as_str(), msg);
+    assert!(decrypt_share_blob_v2_hkdf(&ct, &[0x99u8; 32], &salt).is_err());
+    assert!(encrypt_share_blob_v2_hkdf(msg, &frag, &[1u8; 8], &nonce).is_err());
+
+    let p_ct = encrypt_share_blob_v2_pbkdf2(msg, "passphrase-123", &salt, &nonce, 1_000).unwrap();
+    let p_pt = decrypt_share_blob_v2_pbkdf2(&p_ct, "passphrase-123", &salt, 1_000).unwrap();
+    assert_eq!(p_pt.as_str(), msg);
+    assert!(
+        encrypt_share_blob_v2_pbkdf2(
+            msg,
+            "passphrase-123",
+            &salt,
+            &nonce,
+            MAX_SHARE_V2_PBKDF2_ITERATIONS + 1,
+        )
+        .is_err()
+    );
+}

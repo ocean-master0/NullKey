@@ -1,0 +1,45 @@
+services:
+  relay:
+    build:
+      context: ../..
+      dockerfile: crates/apm-share-relay/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      RELAY_BIND_ADDR: "0.0.0.0:8080"
+      RELAY_TRUSTED_PROXY_CIDRS: "172.16.0.0/12,10.0.0.0/8"
+      RELAY_MAX_ACTIVE_SHARES: "2000"
+      RELAY_MAX_RAM_BYTES: "268435456"
+    expose:
+      - "8080"
+    networks:
+      - relay_net
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - relay
+    environment:
+      RELAY_DOMAIN: "${RELAY_DOMAIN:-localhost}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - relay_net
+
+networks:
+  relay_net:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

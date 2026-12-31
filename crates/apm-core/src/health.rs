@@ -55,6 +55,20 @@ pub struct VaultHealthReport {
     pub breakdown: HealthBreakdown,
 }
 
+/// Variant of `analyze_vault_health` that excludes standalone Site TOTP entries
+/// (`empty password` + `has_totp == true`) from the `missing` penalty (`M0b`).
+pub fn analyze_vault_health_with_totp(
+    items: &[HealthVaultItem],
+    standalone_totp_sites: &[String],
+) -> VaultHealthReport {
+    let filtered: Vec<HealthVaultItem> = items
+        .iter()
+        .filter(|item| !(item.password.is_empty() && standalone_totp_sites.contains(&item.site)))
+        .cloned()
+        .collect();
+    analyze_vault_health(&filtered)
+}
+
 /// Pure, offline vault health analysis matching V1 `analyze_vault_health` scoring rules.
 pub fn analyze_vault_health(items: &[HealthVaultItem]) -> VaultHealthReport {
     if items.is_empty() {
