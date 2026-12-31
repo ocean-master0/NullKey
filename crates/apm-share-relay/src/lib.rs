@@ -430,20 +430,22 @@ async fn post_create_share(
         return (StatusCode::INTERNAL_SERVER_ERROR, "lock error").into_response();
     };
     // Rate limit per resolved client IP.
-    let now_inst = Instant::now();
-    let entry = st.create_hits.entry(client_ip).or_insert((0, now_inst));
-    if now_inst.duration_since(entry.1) >= Duration::from_secs(60) {
-        *entry = (0, now_inst);
-    }
-    if entry.0 >= state.config.rate_limit_per_ip_per_min {
-        return (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
+    {
+        let now_inst = Instant::now();
+        let entry = st.create_hits.entry(client_ip).or_insert((0, now_inst));
+        if now_inst.duration_since(entry.1) >= Duration::from_secs(60) {
+            *entry = (0, now_inst);
+        }
+        if entry.0 >= state.config.rate_limit_per_ip_per_min {
+            return (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
+        }
+        entry.0 += 1;
     }
     if st.shares.len() >= state.config.max_active_shares
         || st.total_ram_bytes.saturating_add(approx_bytes) > state.config.max_ram_bytes
     {
         return (StatusCode::SERVICE_UNAVAILABLE, "relay capacity reached").into_response();
     }
-    entry.0 += 1;
 
     st.total_ram_bytes = st.total_ram_bytes.saturating_add(approx_bytes);
     st.shares.insert(
