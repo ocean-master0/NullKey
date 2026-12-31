@@ -34,6 +34,7 @@ export const SyncWorkspace: React.FC = () => {
   const [p2pHost, setP2pHost] = useState("");
   const [p2pBusy, setP2pBusy] = useState(false);
   const [p2pError, setP2pError] = useState<string | null>(null);
+  const [p2pZoomed, setP2pZoomed] = useState(false);
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
 
   const loadP2pStatus = async () => {
@@ -341,11 +342,19 @@ export const SyncWorkspace: React.FC = () => {
 
           {p2pStatus?.active && p2pStatus.qr_png_data_url && (
             <div className="flex flex-wrap items-center gap-5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
-              <img
-                src={p2pStatus.qr_png_data_url}
-                alt="NullKey LAN P2P pairing QR code"
-                className="h-[196px] w-[196px] rounded-[6px] bg-white p-2 border border-[var(--border-hairline)]"
-              />
+              <div className="flex flex-col items-center gap-2">
+                <img
+                  src={p2pStatus.qr_png_data_url}
+                  alt="NullKey LAN P2P pairing QR code"
+                  onClick={() => setP2pZoomed(true)}
+                  title="Click to enlarge QR"
+                  style={{ imageRendering: "pixelated" }}
+                  className="h-[300px] w-[300px] cursor-zoom-in rounded-[8px] bg-white p-4 border border-[var(--border-hairline)]"
+                />
+                <Button size="sm" variant="secondary" onClick={() => setP2pZoomed(true)}>
+                  Enlarge QR (440px)
+                </Button>
+              </div>
               <div className="space-y-1.5 text-[12px] text-[var(--text-secondary)]">
                 <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                   Scan from NullKey Mobile ({p2pStatus.mode === "pair" ? "New Device Pair" : "Sync"})
@@ -373,6 +382,24 @@ export const SyncWorkspace: React.FC = () => {
                   <span className="font-secret text-[var(--accent-primary)]">{p2pRemaining}s</span>
                 </div>
               </div>
+            </div>
+          )}
+
+          {p2pZoomed && p2pStatus?.active && p2pStatus.qr_png_data_url && (
+            <div
+              className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/80 p-6"
+              onClick={() => setP2pZoomed(false)}
+            >
+              <img
+                src={p2pStatus.qr_png_data_url}
+                alt="Enlarged NullKey LAN P2P QR code"
+                style={{ imageRendering: "pixelated" }}
+                className="h-[440px] w-[440px] max-w-[90vw] max-h-[80vh] rounded-[12px] bg-white p-5"
+                onClick={(e) => e.stopPropagation()}
+              />
+              <Button variant="secondary" onClick={() => setP2pZoomed(false)}>
+                Close Enlarged QR
+              </Button>
             </div>
           )}
 

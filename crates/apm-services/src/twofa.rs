@@ -18,7 +18,7 @@ const SETTING_USERNAME: &str = "twofa_username";
 const SETTING_SECRET: &str = "twofa_secret_key";
 
 const QR_QUIET_ZONE_MODULES: usize = 4;
-const QR_BOX_SIZE_PX: usize = 6;
+const QR_BOX_SIZE_PX: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct TotpEnrollment {
