@@ -1454,7 +1454,7 @@ mod tests {
             paths: PathConfig::from_base(dir.path()),
         };
         cfg.paths.ensure_dirs().unwrap();
-        let sess = VaultSession::create_new_mobile(&cfg, "Str0ng#SyncMerge!99").unwrap();
+        let sess = VaultSession::create_new(&cfg, "Str0ng#SyncMerge!99").unwrap();
         migrate_db_to_v3_sync_schema(&sess.db, sess.dek(), "devA").unwrap();
         sess
     }
