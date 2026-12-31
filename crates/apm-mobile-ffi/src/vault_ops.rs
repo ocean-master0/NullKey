@@ -111,13 +111,13 @@ fn verify_tier1_auth(
     verify_pw(session, pw_bytes)
 }
 
-fn compute_reauth_mac(session: &VaultSession, raw_secret: &[u8]) -> [u8; 32] {
+fn compute_reauth_mac(session: &VaultSession, raw_secret: &[u8]) -> Result<[u8; 32], MobileError> {
     let mut msg = Zeroizing::new(Vec::with_capacity(
         BIO_REAUTH_LABEL.len() + raw_secret.len(),
     ));
     msg.extend_from_slice(BIO_REAUTH_LABEL);
     msg.extend_from_slice(raw_secret);
-    apm_crypto::kdf::hmac_sha3_256(session.dek(), &msg)
+    Ok(apm_crypto::kdf::hmac_sha3_256(session.dek(), &msg)?)
 }
 
 pub fn has_in_app_bio_reauth(session: &VaultSession) -> Result<bool, MobileError> {
@@ -143,7 +143,7 @@ pub fn enroll_in_app_bio_reauth(
             msg: "raw_reauth_secret must be exactly 32 bytes".into(),
         });
     }
-    let mac = compute_reauth_mac(session, &raw);
+    let mac = compute_reauth_mac(session, &raw)?;
     session
         .db
         .save_setting(SETTING_BIO_REAUTH_HASH, &hex::encode(mac))?;
@@ -179,7 +179,7 @@ pub fn verify_in_app_bio_reauth(
     if stored_bytes.len() != 32 {
         return Ok(false);
     }
-    let computed = compute_reauth_mac(session, &raw);
+    let computed = compute_reauth_mac(session, &raw)?;
     Ok(apm_crypto::kdf::constant_time_eq(&computed, &stored_bytes))
 }
 

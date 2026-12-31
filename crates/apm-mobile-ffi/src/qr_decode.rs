@@ -82,7 +82,7 @@ fn try_decode_rxing(luma: &[u8], width: usize, height: usize, invert: bool) -> O
         AlsoInverted: Some(false),
         ..Default::default()
     };
-    let reader = QRCodeReader::new();
+    let mut reader = QRCodeReader::new();
     let res = reader.decode_with_hints(&mut bitmap, &hints).ok()?;
     let text = res.getText();
     if text.is_empty() {
