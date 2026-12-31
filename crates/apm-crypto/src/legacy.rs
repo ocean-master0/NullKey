@@ -63,7 +63,7 @@ pub fn decrypt_fernet_token(token: &[u8], raw_key: &[u8; 32]) -> Result<Zeroizin
         .try_into()
         .map_err(|_| CryptoError::DecryptionFailed)?;
     let ciphertext = &decoded[25..mac_offset];
-    if ciphertext.is_empty() || ciphertext.len() % 16 != 0 {
+    if ciphertext.is_empty() || !ciphertext.len().is_multiple_of(16) {
         return Err(CryptoError::DecryptionFailed);
     }
 

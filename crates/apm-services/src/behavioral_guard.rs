@@ -896,8 +896,10 @@ impl BehavioralRuntime {
     }
 
     pub fn reset_profile(&mut self) {
-        self.profile = BehavioralProfile::default();
-        self.profile.total_sessions = 1;
+        self.profile = BehavioralProfile {
+            total_sessions: 1,
+            ..Default::default()
+        };
         self.session_recorded_devices = [false; 3];
         self.trust_score = 100.0;
         self.cusum_score = 0.0;

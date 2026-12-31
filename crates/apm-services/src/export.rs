@@ -1142,8 +1142,11 @@ pub fn decrypt_exported_bytes_with_vault(
         );
         return Ok(combined);
     }
-    let text = decrypt_v1_file(encrypted_data, password, pbkdf2_iterations)?;
-    Ok(text)
+    Ok(decrypt_v1_file(
+        encrypted_data,
+        password,
+        pbkdf2_iterations,
+    )?)
 }
 
 fn ensure_export_file_size_limit(path: &Path) -> Result<()> {
