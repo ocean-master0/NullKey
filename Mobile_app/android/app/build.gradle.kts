@@ -103,6 +103,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    lint {
+        // NullKey intentionally excludes Play Services (`credentials-play-services-auth`) for F-Droid.
+        disable += "CredentialDependency"
+    }
 }
 
 dependencies {

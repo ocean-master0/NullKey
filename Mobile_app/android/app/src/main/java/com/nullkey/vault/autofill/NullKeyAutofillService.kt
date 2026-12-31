@@ -89,11 +89,16 @@ class NullKeyAutofillService : AutofillService() {
             putExtra(AutofillTrampolineActivity.EXTRA_USERNAME_ID, fields.usernameId)
             putExtra(AutofillTrampolineActivity.EXTRA_PASSWORD_ID, fields.passwordId)
         }
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
         val pendingIntent = PendingIntent.getActivity(
             this,
             request.id,
             trampolineIntent,
-            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            piFlags,
         )
 
         if (!container.isUnlocked.value) {

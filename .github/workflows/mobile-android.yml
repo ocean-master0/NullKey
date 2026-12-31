@@ -254,6 +254,11 @@ jobs:
             assembleGithubRelease assembleFdroidRelease \
             assembleGithubDebug assembleGithubDebugAndroidTest
 
+      - name: Print Android Lint text report on failure
+        if: failure()
+        run: |
+          find Mobile_app/android/app/build -name "lint-results-*.txt" -print -exec cat {} + || true
+
       - name: Verify arm64-v8a release APK size (< 30 MB) & manifest hygiene
         run: |
           APK=$(find Mobile_app/android/app/build/outputs/apk/github/release -name "*arm64-v8a*.apk" | head -n 1)

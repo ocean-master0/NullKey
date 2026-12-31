@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +44,7 @@ class GeneratorQuickActivity : ComponentActivity() {
         FlagSecureHelper.applyToActivity(this, true)
 
         setContent {
-            val settings = container.settings.value
+            val settings by container.settings.collectAsState()
             NullKeyTheme(
                 themeMode = settings.themeMode,
                 oledDark = settings.oledDark,
