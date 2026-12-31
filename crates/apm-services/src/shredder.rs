@@ -118,6 +118,7 @@ fn normalize_path_for_guard(path: &Path) -> std::path::PathBuf {
 
 fn is_system_or_nullkey_protected(path: &Path, protected_paths: &[std::path::PathBuf]) -> bool {
     let target = normalize_path_for_guard(path);
+    #[cfg(windows)]
     let target_lower = target.to_string_lossy().to_ascii_lowercase();
 
     // Never shred NullKey runtime secrets or active database files.

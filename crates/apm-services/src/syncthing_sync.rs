@@ -219,7 +219,8 @@ pub fn list_peer_pqbak_files(
         if !path.is_file() {
             continue;
         }
-        let Some(name) = entry.file_name().to_str() else {
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else {
             continue;
         };
         let Some(parsed) = parse_syncthing_filename(name) else {

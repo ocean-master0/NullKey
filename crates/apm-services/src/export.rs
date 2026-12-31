@@ -20,6 +20,7 @@ use apm_crypto::envelope::{
     seal_pq_envelope,
 };
 use apm_crypto::legacy::decrypt_v1_file;
+#[cfg(feature = "desktop-full")]
 use apm_crypto::memlock::random_bytes;
 use chrono::Utc;
 #[cfg(feature = "desktop-full")]
