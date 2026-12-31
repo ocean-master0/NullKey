@@ -240,20 +240,29 @@ pub fn verify_and_consume_recovery_code(
         .optional()?
         .unwrap_or(0);
 
-    let rows: Vec<(String, String, i64, Vec<u8>, Option<i64>, Option<String>)> = {
+    struct RecoveryCodeRow {
+        sync_uuid: String,
+        batch_id: String,
+        batch_epoch: i64,
+        stored_mac: Vec<u8>,
+        used_at: Option<i64>,
+        deleted_at: Option<String>,
+    }
+
+    let rows: Vec<RecoveryCodeRow> = {
         let mut stmt = tx.prepare(
             "SELECT sync_uuid, batch_id, batch_epoch, code_hmac_sha3, used_at_unix, deleted_at_hlc
              FROM login_2fa_recovery_codes",
         )?;
         let iter = stmt.query_map([], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-            ))
+            Ok(RecoveryCodeRow {
+                sync_uuid: r.get(0)?,
+                batch_id: r.get(1)?,
+                batch_epoch: r.get(2)?,
+                stored_mac: r.get(3)?,
+                used_at: r.get(4)?,
+                deleted_at: r.get(5)?,
+            })
         })?;
         iter.collect::<std::result::Result<Vec<_>, _>>()?
     };
@@ -261,7 +270,15 @@ pub fn verify_and_consume_recovery_code(
     // Constant-time scan over ALL rows (zero early exit!).
     let mut matched_uuid: Option<String> = None;
     let mut matched_usable = false;
-    for (sync_uuid, batch_id, batch_epoch, stored_mac, used_at, deleted_at) in rows {
+    for RecoveryCodeRow {
+        sync_uuid,
+        batch_id,
+        batch_epoch,
+        stored_mac,
+        used_at,
+        deleted_at,
+    } in rows
+    {
         let candidate_mac = derive_code_mac(vault_dek, &batch_id, &norm)?;
         let is_eq = constant_time_eq(&candidate_mac, &stored_mac);
         let is_usable = batch_epoch == active_epoch
