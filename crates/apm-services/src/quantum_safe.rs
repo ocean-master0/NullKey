@@ -860,7 +860,7 @@ fn open_and_verify_manifest_bytes(
             "Safe manifest ID does not match header (possible swap attack).".into(),
         ));
     }
-    let hash_hex = hex::encode(Sha256::digest(&raw));
+    let hash_hex = hex::encode(Sha256::digest(raw));
     Ok((manifest, hash_hex))
 }
 

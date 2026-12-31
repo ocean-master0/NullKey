@@ -495,6 +495,13 @@ pub fn ephemeral_hybrid_kem_generate() -> EphemeralHybridKemServerState {
     }
 }
 
+/// Zeroized 32-byte shared secret material.
+pub type HybridSecret32 = Zeroizing<[u8; 32]>;
+/// Server-side ephemeral hybrid KEM output: `(ss_mlkem1024, ss_x25519)`.
+pub type HybridKemSharedSecrets = (HybridSecret32, HybridSecret32);
+/// Client-side ephemeral hybrid KEM output: `(mlkem1024_ct, ss_mlkem1024, ss_x25519)`.
+pub type ClientHybridKemOutput = (Vec<u8>, HybridSecret32, HybridSecret32);
+
 impl EphemeralHybridKemServerState {
     /// Decapsulate client `ML-KEM-1024` ciphertext and complete ephemeral `X25519` DH (`was_contributory()`).
     /// Returns `(ss_mlkem1024, ss_x25519)` in zeroized buffers.
@@ -502,7 +509,7 @@ impl EphemeralHybridKemServerState {
         self,
         mlkem1024_ct: &[u8],
         peer_eph_x25519_pk: &[u8; X25519_KEY_LEN],
-    ) -> Result<(Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>)> {
+    ) -> Result<HybridKemSharedSecrets> {
         if mlkem1024_ct.len() != MLKEM1024_CT_LEN {
             return Err(CryptoError::InvalidFormat(format!(
                 "expected {} byte ML-KEM-1024 ciphertext, got {}",
@@ -552,7 +559,7 @@ impl EphemeralHybridKemClientState {
         self,
         server_mlkem1024_ek: &[u8],
         server_eph_x25519_pk: &[u8; X25519_KEY_LEN],
-    ) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>)> {
+    ) -> Result<ClientHybridKemOutput> {
         ephemeral_hybrid_kem_client_finish(
             self.x25519_sk,
             server_mlkem1024_ek,
@@ -566,7 +573,7 @@ pub fn ephemeral_hybrid_kem_client_finish(
     client_x25519_sk: EphemeralSecret,
     server_mlkem1024_ek: &[u8],
     server_eph_x25519_pk: &[u8; X25519_KEY_LEN],
-) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>)> {
+) -> Result<ClientHybridKemOutput> {
     if server_mlkem1024_ek.len() != MLKEM1024_PK_LEN {
         return Err(CryptoError::InvalidKey(format!(
             "expected {} byte ML-KEM-1024 public key, got {}",

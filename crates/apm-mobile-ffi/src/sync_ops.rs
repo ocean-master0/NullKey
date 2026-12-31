@@ -797,6 +797,7 @@ pub fn sync_lan_p2p(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn sync_lan_p2p_paired(
     app_root: &Path,
     session: &VaultSession,

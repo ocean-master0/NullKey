@@ -299,6 +299,7 @@ pub fn delete_profile_entry(
 
 // ==================== DUAL-EPOCH MASTER PASSWORD ROTATION ====================
 
+#[allow(clippy::too_many_arguments)]
 pub fn rotate_password(
     app_root: &Path,
     cfg: &AppConfig,

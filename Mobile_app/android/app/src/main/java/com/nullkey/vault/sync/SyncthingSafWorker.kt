@@ -97,10 +97,13 @@ class SyncthingSafWorker(
                 val size = if (cursor.isNull(2)) -1L else cursor.getLong(2)
                 if (!name.startsWith(prefix) || !name.endsWith(".pqbak")) continue
                 if (name.startsWith(ownPrefix) || name.contains("sync-conflict")) continue
+                if (name.contains('/') || name.contains('\\') || name.contains("..")) continue
                 if (size > maxBytes) continue
 
                 val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                val tmp = File(applicationContext.cacheDir, "saf_peer_${UUID.randomUUID()}.pqbak")
+                // Preserve exact `nk_<profile>_<device>_<hlc_hex>.pqbak` filename inside a unique temp dir.
+                val tmpDir = File(applicationContext.cacheDir, "saf_peer_${UUID.randomUUID()}").apply { mkdirs() }
+                val tmp = File(tmpDir, name)
                 try {
                     resolver.openInputStream(docUri)?.use { inp ->
                         tmp.outputStream().use { out ->
@@ -120,6 +123,7 @@ class SyncthingSafWorker(
                     }
                 } finally {
                     wipeAndDelete(tmp)
+                    runCatching { tmpDir.delete() }
                 }
             }
         }

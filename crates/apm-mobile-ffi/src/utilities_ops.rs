@@ -11,12 +11,10 @@ use apm_core::config::AppConfig;
 use apm_core::crash_report::{clear_crash_reports, list_crash_reports, record_crash_report};
 use apm_core::db::Database;
 use apm_core::fs_security::{replace_file_safely, restrict_file_to_owner};
-use apm_core::health::{HealthVaultItem, analyze_vault_health_with_totp};
 use apm_core::password_utils::{
     calculate_password_strength, estimate_crack_time, estimate_entropy_bits, generate_password,
     get_strength_label,
 };
-use apm_core::passwords::{get_decrypted_password, list_password_summaries};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -270,22 +268,7 @@ pub fn suggest_passwords_offline(count: u8) -> Result<Vec<Vec<u8>>, MobileError>
 pub fn security_audit_offline(
     session: &VaultSession,
 ) -> Result<OfflineSecurityAuditView, MobileError> {
-    let summaries = list_password_summaries(&session.db, session.dek())?;
-    let mut items = Vec::with_capacity(summaries.len());
-    for s in &summaries {
-        if s.quarantined {
-            continue;
-        }
-        if let Ok(full) = get_decrypted_password(&session.db, session.dek(), s.id) {
-            items.push(HealthVaultItem {
-                website: full.website,
-                password: full.password,
-                updated_at: full.updated_at,
-                has_totp: s.has_totp,
-            });
-        }
-    }
-    let report = analyze_vault_health_with_totp(&items);
+    let report = crate::vault_ops::compute_vault_health(session)?;
     let mut lines = Vec::new();
     lines.push(format!(
         "Health score: {}/100 across {} logins.",
@@ -314,7 +297,7 @@ pub fn security_audit_offline(
     }
     Ok(OfflineSecurityAuditView {
         health_score: report.score,
-        total_logins: report.total as u32,
+        total_logins: report.total,
         summary_lines: lines,
     })
 }

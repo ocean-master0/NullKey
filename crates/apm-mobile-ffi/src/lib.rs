@@ -2285,7 +2285,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let engine = MobileVaultEngine::open(dir.path().to_string_lossy().into_owned()).unwrap();
         assert!(!engine.is_unlocked());
-        assert_eq!(engine.smoke_self_test().unwrap().starts_with("ok:"), true);
+        assert!(engine.smoke_self_test().unwrap().starts_with("ok:"));
 
         let pw = b"Str0ng#Mobile!Vault99".to_vec();
         let created = engine.create_vault(pw.clone()).unwrap();

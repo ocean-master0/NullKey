@@ -905,8 +905,10 @@ mod tests {
 
     #[tokio::test]
     async fn per_ip_otp_lockout_extend_cap_and_capacity_503() {
-        let mut cfg = RelayConfig::default();
-        cfg.max_active_shares = 1;
+        let cfg = RelayConfig {
+            max_active_shares: 1,
+            ..RelayConfig::default()
+        };
         let state = RelayState::new(cfg);
 
         let salt = [0x42u8; 16];

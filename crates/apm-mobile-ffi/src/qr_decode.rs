@@ -10,6 +10,7 @@ use crate::types::{DecodedQrResult, MobileError};
 
 pub const MAX_QR_LUMA_PIXELS: usize = 2_000_000;
 
+#[allow(clippy::too_many_arguments)]
 fn map_rotated_luma(
     y_plane: &[u8],
     src_w: usize,

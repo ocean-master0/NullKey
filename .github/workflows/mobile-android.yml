@@ -134,8 +134,8 @@ jobs:
 
       - name: Warm Gradle cache then verify --offline assembleFdroidRelease
         run: |
-          gradle -p Mobile_app/android assembleFdroidRelease --dry-run
-          gradle -p Mobile_app/android --offline assembleFdroidRelease -Pfdroid=true
+          gradle -p Mobile_app/android assembleFdroidRelease
+          gradle -p Mobile_app/android --offline --rerun-tasks assembleFdroidRelease
           rm -rf vendor-rust .cargo-fdroid
 
   android-ndk-and-apk:

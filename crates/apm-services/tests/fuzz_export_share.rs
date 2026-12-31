@@ -1,3 +1,5 @@
+#![cfg(feature = "desktop-full")]
+
 use apm_services::export::decrypt_exported_bytes;
 use wasm_share::decrypt_share_blob;
 

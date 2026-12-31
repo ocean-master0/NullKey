@@ -1,3 +1,5 @@
+#![cfg(feature = "desktop-full")]
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 

@@ -520,7 +520,7 @@ pub fn preview_hex(
     Ok(QsafeBinaryPeekView {
         entry_id: p.entry_id,
         name: p.name,
-        hex_dump: p.hex_dump,
+        hex_dump: p.hex_preview,
         plain_size: p.plain_size,
         no_copy: p.no_copy,
     })

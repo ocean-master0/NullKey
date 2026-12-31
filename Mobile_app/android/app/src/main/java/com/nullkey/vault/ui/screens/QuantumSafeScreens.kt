@@ -1,7 +1,6 @@
 package com.nullkey.vault.ui.screens
 
 import android.content.Intent
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -405,7 +404,7 @@ fun QuantumSafeHomeScreen(
     pendingSafUri?.let { safUri ->
         SecureModalDialog(
             captureProtection = captureProtection,
-            onDismiss = { pendingSafUri = null; pendingSafPw = "" },
+            onDismissRequest = { pendingSafUri = null; pendingSafPw = "" },
         ) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Unlock USB / SD Safe (SAF)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
