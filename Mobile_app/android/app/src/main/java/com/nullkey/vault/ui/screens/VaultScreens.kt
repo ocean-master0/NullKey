@@ -487,21 +487,6 @@ fun ItemDetailScreen(
         }
         Spacer(modifier = Modifier.height(120.dp))
     }
-
-    if (showGenerator) {
-        PasswordGeneratorSheet(
-            container = container,
-            captureProtection = settings.captureProtection,
-            initialLength = 20,
-            onUsePassword = { generated ->
-                secret = generated.decodeToString()
-                generated.fill(0)
-                breachNote = null
-                showGenerator = false
-            },
-            onDismiss = { showGenerator = false },
-        )
-    }
 }
 
 /**

@@ -567,8 +567,8 @@ fun PasswordGeneratorSheet(
                     strength?.let { st ->
                         val frac = (st.score.toFloat() / 100f).coerceIn(0f, 1f)
                         val barColor = when {
-                            st.score >= 80 -> EmeraldFilled
-                            st.score >= 50 -> StatusAmber
+                            st.score >= 80u -> EmeraldFilled
+                            st.score >= 50u -> StatusAmber
                             else -> StatusCoral
                         }
                         LinearProgressIndicator(
