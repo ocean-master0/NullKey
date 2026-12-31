@@ -305,15 +305,7 @@ jobs:
           target: google_apis_ps16k
           arch: x86_64
           profile: pixel_6
-          script: |
-            PAGE_SIZE=$(adb shell getconf PAGE_SIZE | tr -d '\r')
-            echo "Emulator PAGE_SIZE=$PAGE_SIZE"
-            test "$PAGE_SIZE" = "16384"
-            APP_APK=$(find apks -path "*github/debug/*" -name "*x86_64*.apk" | head -n 1)
-            TEST_APK=$(find apks -path "*androidTest*" -name "*.apk" | head -n 1)
-            adb install -r "$APP_APK"
-            adb install -r "$TEST_APK"
-            adb shell am instrument -w com.nullkey.vault.test/androidx.test.runner.AndroidJUnitRunner
+          script: bash -eo pipefail -c 'PAGE_SIZE=$(adb shell getconf PAGE_SIZE | tr -d "\r"); echo "Emulator PAGE_SIZE=$PAGE_SIZE"; test "$PAGE_SIZE" = "16384"; APP_APK=$(find apks -path "*github/debug/*" -name "*x86_64*.apk" | head -n 1); TEST_APK=$(find apks -path "*androidTest*" -name "*.apk" | head -n 1); test -n "$APP_APK" && test -n "$TEST_APK"; echo "Installing $APP_APK and $TEST_APK"; adb install -r "$APP_APK"; adb install -r "$TEST_APK"; OUT=$(adb shell am instrument -w com.nullkey.vault.test/androidx.test.runner.AndroidJUnitRunner | tr -d "\r"); echo "$OUT"; echo "$OUT" | grep -q "OK ("'
 
   mobile-release-manifest:
     name: Release Tag APKs & SHA-256 Manifest (mobile-v*)
