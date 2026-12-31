@@ -32,10 +32,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,12 +46,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nullkey.vault.AppContainer
+import com.nullkey.vault.ui.components.PasswordGeneratorSheet
 import com.nullkey.vault.ui.components.SecretRevealRow
 import com.nullkey.vault.ui.components.SecureModalDialog
+import com.nullkey.vault.ui.components.SecurePasswordField
+import com.nullkey.vault.ui.components.bringIntoViewOnFocus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -476,7 +485,22 @@ fun ItemDetailScreen(
                 SecretRevealRow("${f.label} (${f.fieldType})", f.valueUtf8, onCopySensitive)
             }
         }
-        Spacer(modifier = Modifier.height(64.dp))
+        Spacer(modifier = Modifier.height(120.dp))
+    }
+
+    if (showGenerator) {
+        PasswordGeneratorSheet(
+            container = container,
+            captureProtection = settings.captureProtection,
+            initialLength = 20,
+            onUsePassword = { generated ->
+                secret = generated.decodeToString()
+                generated.fill(0)
+                breachNote = null
+                showGenerator = false
+            },
+            onDismiss = { showGenerator = false },
+        )
     }
 }
 
@@ -493,6 +517,8 @@ fun CreateEditItemScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val settings by container.settings.collectAsState()
     var title by remember { mutableStateOf(existing?.title.orEmpty()) }
     var username by remember { mutableStateOf(existing?.subtitle.orEmpty()) }
     var secret by remember { mutableStateOf("") }
@@ -502,6 +528,7 @@ fun CreateEditItemScreen(
     var cvv by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var breachNote by remember { mutableStateOf<String?>(null) }
+    var showGenerator by remember { mutableStateOf(false) }
 
     val strength = remember(secret, category) {
         if (category == "password" && secret.isNotEmpty()) {
@@ -546,19 +573,27 @@ fun CreateEditItemScreen(
 
         when (category) {
             "password" -> {
-                OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username / Email") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = secret, onValueChange = { secret = it; breachNote = null }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Username / Email") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
+                )
+                SecurePasswordField(
+                    value = secret,
+                    onValueChange = { secret = it; breachNote = null },
+                    label = "Password",
+                    imeAction = ImeAction.Next,
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                )
                 if (strength != null) {
                     Text("Strength: ${strength.score}/100 (${strength.label}) · ${strength.crackTime}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            val pw = container.engine.generatePassword(24u, true, true, true, true)
-                            secret = pw.decodeToString()
-                            pw.fill(0)
-                        },
-                    ) { Text("Generate 24-ch") }
+                    OutlinedButton(onClick = { showGenerator = true }) { Text("Generate Custom") }
                     OutlinedButton(
                         onClick = {
                             if (secret.isEmpty()) return@OutlinedButton
@@ -581,7 +616,12 @@ fun CreateEditItemScreen(
                     ) { Text("Check Leak") }
                 }
                 breachNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-                OutlinedTextField(value = extra, onValueChange = { extra = it }, label = { Text("Notes (optional)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = extra,
+                    onValueChange = { extra = it },
+                    label = { Text("Notes (optional)") },
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
+                )
             }
             "card" -> {
                 OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Cardholder Name") }, modifier = Modifier.fillMaxWidth())
@@ -674,6 +714,21 @@ fun CreateEditItemScreen(
         ) {
             Text("Save Encrypted")
         }
-        Spacer(modifier = Modifier.height(64.dp))
+        Spacer(modifier = Modifier.height(120.dp))
+    }
+
+    if (showGenerator) {
+        PasswordGeneratorSheet(
+            container = container,
+            captureProtection = settings.captureProtection,
+            initialLength = 20,
+            onUsePassword = { generated ->
+                secret = generated.decodeToString()
+                generated.fill(0)
+                breachNote = null
+                showGenerator = false
+            },
+            onDismiss = { showGenerator = false },
+        )
     }
 }

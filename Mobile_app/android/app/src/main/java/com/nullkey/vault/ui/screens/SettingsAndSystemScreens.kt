@@ -1,5 +1,9 @@
 package com.nullkey.vault.ui.screens
 
+import android.os.Build
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,19 +12,42 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.EnhancedEncryption
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.PhonelinkLock
+import androidx.compose.material.icons.rounded.Screenshot
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,19 +55,37 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import com.nullkey.vault.AppContainer
+import com.nullkey.vault.BuildConfig
+import com.nullkey.vault.R
 import com.nullkey.vault.security.DeviceSecurityChecks
+import com.nullkey.vault.ui.components.PreferenceSwitchRow
+import com.nullkey.vault.ui.components.SecureModalDialog
+import com.nullkey.vault.ui.components.SecurePasswordField
+import com.nullkey.vault.ui.components.SensitiveActionAuthSheet
+import com.nullkey.vault.ui.components.SettingsDivider
+import com.nullkey.vault.ui.components.SettingsNavRow
+import com.nullkey.vault.ui.components.SettingsSection
+import com.nullkey.vault.ui.theme.StatusAmber
+import kotlinx.coroutines.launch
 import uniffi.apm_mobile_ffi.TrashEntryView
 
+private enum class BioEnrollMode { LOGIN, IN_APP }
+
 /**
- * `SCR-10` Settings (`Tab 4`): Pixel grouped tonal cards for Appearance, Clipboard/Lock,
- * Device Diagnostics (`SCR-20`), Trash (`SCR-27`), and Lock Vault.
+ * `SCR-10` Settings (`Tab 4`): Pixel M3 Expressive grouped tonal cards (`#2`),
+ * non-overlapping `PreferenceSwitchRow` (`#1`), Screenshot (`FLAG_SECURE`) toggle (`#4`),
+ * and Class-3 Biometric Login + Tier-1 In-App Re-Auth enrollment (`#8`).
  */
 @Composable
 fun SettingsScreen(
@@ -61,24 +106,120 @@ fun SettingsScreen(
     onOpenTrash: () -> Unit,
     onLockNow: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings by container.settings.collectAsState()
+
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+    var isError by remember { mutableStateOf(false) }
+    var pairedCount by remember { mutableStateOf(0u) }
+    var twofaEnabled by remember { mutableStateOf(false) }
+    var trashCount by remember { mutableStateOf(0) }
+    var bioLoginEnrolled by remember { mutableStateOf(false) }
+    var bioReauthEnrolled by remember { mutableStateOf(false) }
+    var showDisableCaptureAuth by remember { mutableStateOf(false) }
+    var bioEnrollDialog by remember { mutableStateOf<BioEnrollMode?>(null) }
+    var bioRevokeDialog by remember { mutableStateOf<BioEnrollMode?>(null) }
+
+    val canBiometric = remember(context) {
+        BiometricManager.from(context)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+    }
+    val supportsMonet = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    fun reloadStatus() {
+        runCatching {
+            pairedCount = container.engine.getSyncOverview(epoch).pairedCount
+            twofaEnabled = container.engine.twofaStatus(epoch).enabled
+            trashCount = container.engine.listTrashedEntries(epoch).size
+            bioLoginEnrolled = container.biometricKeystore.hasEnrolledAlias() &&
+                container.engine.listBiometricSlots(epoch).isNotEmpty()
+            bioReauthEnrolled = container.biometricKeystore.hasReauthAlias() &&
+                container.engine.hasInAppBioReauth(epoch)
+        }
+    }
+
+    LaunchedEffect(epoch) { reloadStatus() }
+
+    val activeProfile = remember(epoch) {
+        runCatching { container.engine.listProfiles().firstOrNull { it.isActive }?.name }.getOrNull() ?: "Personal"
+    }
+    val authStatus = remember(epoch) {
+        runCatching { container.engine.authStatus() }.getOrNull()
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Text("Settings", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
 
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Appearance", style = MaterialTheme.typography.titleMedium)
+        // Hero Identity & Security Status Card
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_nullkey_logo),
+                        contentDescription = "NullKey logo",
+                        modifier = Modifier.size(48.dp),
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "NullKey Mobile",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Profile: $activeProfile · v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (mode, label) ->
-                        FilterChip(
+                    StatusPill(text = "Schema v${authStatus?.schemaVersion ?: 3u}")
+                    StatusPill(
+                        text = if (settings.strictOfflineMode) "Strict Offline" else "Online OK",
+                    )
+                    if (!settings.captureProtection) {
+                        StatusPill(
+                            text = "Screenshots ON",
+                            container = StatusAmber.copy(alpha = 0.22f),
+                            content = StatusAmber,
+                        )
+                    }
+                }
+            }
+        }
+
+        statusMsg?.let { msg ->
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(msg, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        // Appearance Section
+        SettingsSection(title = "Appearance") {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Theme", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                val themeModes = listOf("system" to "System", "light" to "Light", "dark" to "Dark")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    themeModes.forEachIndexed { index, (mode, label) ->
+                        SegmentedButton(
                             selected = settings.themeMode == mode,
                             onClick = {
                                 runCatching {
@@ -86,54 +227,88 @@ fun SettingsScreen(
                                     container.refreshSettings()
                                 }
                             },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = themeModes.size),
                             label = { Text(label) },
                         )
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("OLED Pure Black (#000000)")
-                    Switch(
-                        checked = settings.oledDark,
-                        onCheckedChange = {
-                            runCatching {
-                                container.engine.setTheme(epoch, settings.themeMode, it, settings.useDynamicColor)
-                                container.refreshSettings()
-                            }
-                        },
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Dynamic Color (Monet)")
-                    Switch(
-                        checked = settings.useDynamicColor,
-                        onCheckedChange = {
-                            runCatching {
-                                container.engine.setTheme(epoch, settings.themeMode, settings.oledDark, it)
-                                container.refreshSettings()
-                            }
-                        },
-                    )
-                }
             }
+            SettingsDivider(startInset = 16.dp)
+            PreferenceSwitchRow(
+                icon = Icons.Rounded.DarkMode,
+                title = "OLED Pure Black",
+                subtitle = "Uses #000000 surfaces in dark theme to save battery.",
+                checked = settings.oledDark,
+                onCheckedChange = {
+                    runCatching {
+                        container.engine.setTheme(epoch, settings.themeMode, it, settings.useDynamicColor)
+                        container.refreshSettings()
+                    }
+                },
+            )
+            SettingsDivider()
+            PreferenceSwitchRow(
+                icon = Icons.Rounded.Palette,
+                title = "Dynamic Color (Monet)",
+                subtitle = if (supportsMonet) "Matches your Pixel wallpaper palette." else "Requires Android 12 or newer.",
+                checked = supportsMonet && settings.useDynamicColor,
+                enabled = supportsMonet,
+                onCheckedChange = {
+                    runCatching {
+                        container.engine.setTheme(epoch, settings.themeMode, settings.oledDark, it)
+                        container.refreshSettings()
+                    }
+                },
+            )
         }
 
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Lock & Clipboard Shield", style = MaterialTheme.typography.titleMedium)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Lock immediately on screen off")
-                    Switch(
-                        checked = settings.lockOnScreenOff,
-                        onCheckedChange = {
-                            runCatching {
-                                container.engine.setLockOnScreenOff(epoch, it)
-                                container.refreshSettings()
-                            }
-                        },
-                    )
-                }
-                Text("Clipboard auto-clear timer", style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Privacy & Shield Section (`#1`, `#4`, `#8`)
+        SettingsSection(title = "Privacy & Shield") {
+            PreferenceSwitchRow(
+                icon = Icons.Rounded.Screenshot,
+                iconTint = if (settings.captureProtection) MaterialTheme.colorScheme.primary else StatusAmber,
+                iconContainerColor = if (settings.captureProtection) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    StatusAmber.copy(alpha = 0.2f)
+                },
+                title = "Block Screenshots & Recording",
+                subtitle = if (settings.captureProtection) {
+                    "FLAG_SECURE active across vault, TOTP, and popups."
+                } else {
+                    "WARNING: Screenshots and Recents thumbnails are allowed."
+                },
+                checked = settings.captureProtection,
+                onCheckedChange = { wantBlocked ->
+                    if (wantBlocked) {
+                        runCatching {
+                            container.engine.setCaptureProtection(epoch, ByteArray(0), true)
+                            container.refreshSettings()
+                            statusMsg = "Screenshot protection enabled."
+                            isError = false
+                        }.onFailure { statusMsg = it.message; isError = true }
+                    } else {
+                        showDisableCaptureAuth = true
+                    }
+                },
+            )
+            SettingsDivider()
+            PreferenceSwitchRow(
+                icon = Icons.Rounded.PhonelinkLock,
+                title = "Lock on Screen Off",
+                subtitle = "Immediately locks vault and clears clipboard when display sleeps.",
+                checked = settings.lockOnScreenOff,
+                onCheckedChange = {
+                    runCatching {
+                        container.engine.setLockOnScreenOff(epoch, it)
+                        container.refreshSettings()
+                    }
+                },
+            )
+            SettingsDivider()
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Clipboard auto-clear timer", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(15uL to "15s", 30uL to "30s", 60uL to "60s", 0uL to "Never").forEach { (secs, label) ->
                         FilterChip(
                             selected = settings.clipboardClearSecs == secs,
@@ -148,63 +323,371 @@ fun SettingsScreen(
                     }
                 }
             }
+            SettingsDivider(startInset = 16.dp)
+            PreferenceSwitchRow(
+                icon = Icons.Rounded.Fingerprint,
+                title = "Biometric Login Unlock",
+                subtitle = if (!canBiometric) {
+                    "Requires Class-3 biometric enrolled in Android Settings."
+                } else if (bioLoginEnrolled) {
+                    "Enabled (${if (container.biometricKeystore.usedStrongBox()) "StrongBox" else "TEE"})."
+                } else {
+                    "Optional quick unlock using Class-3 fingerprint/face."
+                },
+                checked = bioLoginEnrolled,
+                enabled = canBiometric,
+                onCheckedChange = { want ->
+                    if (want) bioEnrollDialog = BioEnrollMode.LOGIN else bioRevokeDialog = BioEnrollMode.LOGIN
+                },
+            )
+            SettingsDivider()
+            PreferenceSwitchRow(
+                icon = Icons.Rounded.Shield,
+                title = "Biometric In-App Actions",
+                subtitle = if (!canBiometric) {
+                    "Requires Class-3 biometric enrolled in Android Settings."
+                } else if (bioReauthEnrolled) {
+                    "Tier 1 actions use biometrics. Rotation & 2FA stay Master-Password-only."
+                } else {
+                    "Skip re-typing password for exports, screenshot toggle, & revokes."
+                },
+                checked = bioReauthEnrolled,
+                enabled = canBiometric,
+                onCheckedChange = { want ->
+                    if (want) bioEnrollDialog = BioEnrollMode.IN_APP else bioRevokeDialog = BioEnrollMode.IN_APP
+                },
+            )
         }
 
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Security & Recovery", style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onClick = onOpenRotation, modifier = Modifier.fillMaxWidth()) {
-                    Text("Rotate Master Password (Quick / Full)")
-                }
-                OutlinedButton(onClick = onOpenTwofa, modifier = Modifier.fillMaxWidth()) {
-                    Text("Login 2FA & Emergency Recovery Codes")
-                }
-                OutlinedButton(onClick = onOpenShamir, modifier = Modifier.fillMaxWidth()) {
-                    Text("Shamir Recovery Kit (M-of-N)")
-                }
-                OutlinedButton(onClick = onOpenDuress, modifier = Modifier.fillMaxWidth()) {
-                    Text("Duress Decoy Vault")
-                }
-                OutlinedButton(onClick = onOpenProfiles, modifier = Modifier.fillMaxWidth()) {
-                    Text("Profiles Manager")
-                }
-                OutlinedButton(onClick = onOpenPepperExport, modifier = Modifier.fillMaxWidth()) {
-                    Text("Export pepper.key Backup")
-                }
-            }
+        // Vault & Security Section
+        SettingsSection(title = "Vault & Security") {
+            SettingsNavRow(
+                icon = Icons.Rounded.Password,
+                title = "Rotate Master Password",
+                subtitle = "QuickRewrap or FullKeyRotation (always requires password).",
+                onClick = onOpenRotation,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.Key,
+                title = "Login 2FA & Recovery Codes",
+                subtitle = "TOTP step-2 protection & single-use emergency codes.",
+                badge = if (twofaEnabled) "ON" else "OFF",
+                badgeContainerColor = if (twofaEnabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                badgeContentColor = if (twofaEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = onOpenTwofa,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.VpnKey,
+                title = "Shamir Recovery Kit",
+                subtitle = "Split vault recovery across M-of-N offline shares.",
+                onClick = onOpenShamir,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.Shield,
+                title = "Duress Decoy Vault",
+                subtitle = "Opens a separate decoy vault if forced to unlock.",
+                onClick = onOpenDuress,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.Group,
+                title = "Profiles Manager",
+                subtitle = "Active: $activeProfile",
+                onClick = onOpenProfiles,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.EnhancedEncryption,
+                title = "Export pepper.key Backup",
+                subtitle = "Store separately from passwords.db / .pqbak snapshots.",
+                onClick = onOpenPepperExport,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.DeleteOutline,
+                title = "Recently Deleted",
+                subtitle = "30-day trash before sync tombstone cleanup.",
+                badge = if (trashCount > 0) trashCount.toString() else null,
+                onClick = onOpenTrash,
+            )
         }
 
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("System & Diagnostics", style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onClick = onOpenSync, modifier = Modifier.fillMaxWidth()) {
-                    Text("Desktop Sync & Paired Devices")
-                }
-                OutlinedButton(onClick = onOpenQuantumSafe, modifier = Modifier.fillMaxWidth()) {
-                    Text("Quantum Safe (.nksafe)")
-                }
-                OutlinedButton(onClick = onOpenShareAdmin, modifier = Modifier.fillMaxWidth()) {
-                    Text("Global Secure Share (Relay)")
-                }
-                OutlinedButton(onClick = onOpenUtilities, modifier = Modifier.fillMaxWidth()) {
-                    Text("Utilities, Offline Tools & Crashes")
-                }
-                OutlinedButton(onClick = onOpenAutofillSetup, modifier = Modifier.fillMaxWidth()) {
-                    Text("Autofill & Chrome 135+ Setup")
-                }
-                OutlinedButton(onClick = onOpenTrash, modifier = Modifier.fillMaxWidth()) {
-                    Text("Recently Deleted (30-Day Trash)")
-                }
-                OutlinedButton(onClick = onOpenDeviceWarnings, modifier = Modifier.fillMaxWidth()) {
-                    Text("OEM Battery & Android 16 Warnings")
-                }
-            }
+        // Sync & Ecosystem Section
+        SettingsSection(title = "Sync & Ecosystem") {
+            SettingsNavRow(
+                icon = Icons.Rounded.Sync,
+                title = "Desktop Sync & Paired Devices",
+                subtitle = "Zero-cloud LAN P2P QR sync, .pqbak, & Syncthing.",
+                badge = if (pairedCount > 0u) "$pairedCount peer${if (pairedCount > 1u) "s" else ""}" else null,
+                onClick = onOpenSync,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.Devices,
+                title = "Autofill & Chrome 135+ Setup",
+                subtitle = "System autofill, exclusions, & custom trusted browsers.",
+                onClick = onOpenAutofillSetup,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.Lock,
+                title = "Quantum Safe (.nksafe)",
+                subtitle = "Zero-disk encrypted videos, PDFs, images & USB-C OTG.",
+                onClick = onOpenQuantumSafe,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.Share,
+                title = "Global Secure Share",
+                subtitle = "Zero-knowledge relay links with Web Worker decrypt.",
+                onClick = onOpenShareAdmin,
+            )
         }
 
-        Button(onClick = onLockNow, modifier = Modifier.fillMaxWidth()) {
-            Text("Lock Vault Now & Clear Clipboard")
+        // System & Diagnostics Section
+        SettingsSection(title = "System & Diagnostics") {
+            SettingsNavRow(
+                icon = Icons.Rounded.Build,
+                title = "Utilities, Offline Tools & Crashes",
+                subtitle = "Local backup, note formatter, audit, & update verifier.",
+                onClick = onOpenUtilities,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.BatterySaver,
+                title = "OEM Battery & Android 16 Warnings",
+                subtitle = "Background kill guidance & Private Space notices.",
+                onClick = onOpenDeviceWarnings,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Button(
+            onClick = onLockNow,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ),
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp),
+        ) {
+            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Lock Vault Now & Clear Clipboard", fontWeight = FontWeight.SemiBold)
         }
         Spacer(modifier = Modifier.height(104.dp))
+    }
+
+    if (showDisableCaptureAuth) {
+        SensitiveActionAuthSheet(
+            container = container,
+            epoch = epoch,
+            captureProtection = settings.captureProtection,
+            title = "Allow Screenshots?",
+            description = "Disabling FLAG_SECURE allows screenshots, screen recording, and Recents thumbnails to capture vault contents. This change is logged in the audit trail.",
+            confirmLabel = "Disable Shield",
+            onDismiss = { showDisableCaptureAuth = false },
+            onAuthenticated = { pwBytes, _ ->
+                showDisableCaptureAuth = false
+                scope.launch {
+                    try {
+                        container.engine.setCaptureProtection(epoch, pwBytes.copyOf(), false)
+                        container.refreshSettings()
+                        statusMsg = "Screenshots temporarily allowed (logged in Audit)."
+                        isError = false
+                    } catch (t: Throwable) {
+                        statusMsg = t.message ?: "Failed updating screenshot shield."
+                        isError = true
+                    } finally {
+                        pwBytes.fill(0)
+                    }
+                }
+            },
+        )
+    }
+
+    bioEnrollDialog?.let { mode ->
+        var pw by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf<String?>(null) }
+        SecureModalDialog(captureProtection = settings.captureProtection, onDismissRequest = { bioEnrollDialog = null }) {
+            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    if (mode == BioEnrollMode.LOGIN) "Enroll Biometric Login" else "Enroll In-App Biometrics",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    if (mode == BioEnrollMode.LOGIN) {
+                        "Confirm your Master Password, then scan a Class-3 fingerprint/face to enable quick vault unlock."
+                    } else {
+                        "Confirm your Master Password, then scan a Class-3 fingerprint/face for Tier 1 in-app confirmations."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SecurePasswordField(value = pw, onValueChange = { pw = it; err = null }, label = "Master Password")
+                err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { bioEnrollDialog = null }, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                    Button(
+                        enabled = pw.isNotEmpty(),
+                        onClick = {
+                            val activity = context as? FragmentActivity ?: run {
+                                err = "Biometric prompt unavailable."
+                                return@Button
+                            }
+                            val pwCopy = pw.encodeToByteArray()
+                            val (cipher, sb) = runCatching {
+                                if (mode == BioEnrollMode.LOGIN) {
+                                    container.biometricKeystore.prepareEnrollCipher("default")
+                                } else {
+                                    container.biometricKeystore.prepareReauthEnrollCipher()
+                                }
+                            }.getOrElse {
+                                pwCopy.fill(0)
+                                err = it.message ?: "Hardware keystore unavailable."
+                                return@Button
+                            }
+                            val guard = container.acquireSuppressAutoLock()
+                            val prompt = BiometricPrompt(
+                                activity,
+                                ContextCompat.getMainExecutor(context),
+                                object : BiometricPrompt.AuthenticationCallback() {
+                                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                        guard.close()
+                                        val authedCipher = result.cryptoObject?.cipher ?: run {
+                                            pwCopy.fill(0)
+                                            return
+                                        }
+                                        try {
+                                            if (mode == BioEnrollMode.LOGIN) {
+                                                val (rawSecret, _) = container.biometricKeystore.finishEnroll(authedCipher, sb)
+                                                try {
+                                                    val slotId = container.engine.enrollBiometricSlot(
+                                                        epoch,
+                                                        pwCopy.copyOf(),
+                                                        rawSecret.copyOf(),
+                                                        "Android Biometric",
+                                                        false,
+                                                    )
+                                                    container.biometricKeystore.bindSlotId(slotId)
+                                                } finally {
+                                                    rawSecret.fill(0)
+                                                }
+                                                statusMsg = "Biometric Login enrolled (${if (sb) "StrongBox" else "TEE"})."
+                                            } else {
+                                                val rawSecret = container.biometricKeystore.finishReauthEnroll(authedCipher, sb)
+                                                try {
+                                                    container.engine.enrollInAppBioReauth(epoch, pwCopy.copyOf(), rawSecret.copyOf())
+                                                } finally {
+                                                    rawSecret.fill(0)
+                                                }
+                                                statusMsg = "Biometric In-App Actions enrolled (${if (sb) "StrongBox" else "TEE"})."
+                                            }
+                                            isError = false
+                                            bioEnrollDialog = null
+                                            reloadStatus()
+                                        } catch (t: Throwable) {
+                                            if (mode == BioEnrollMode.LOGIN) container.biometricKeystore.clearAll()
+                                            else container.biometricKeystore.clearReauth()
+                                            err = t.message ?: "Enrollment failed."
+                                        } finally {
+                                            pwCopy.fill(0)
+                                        }
+                                    }
+
+                                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                        guard.close()
+                                        pwCopy.fill(0)
+                                    }
+
+                                    override fun onAuthenticationFailed() {
+                                        err = "Biometric not recognized."
+                                    }
+                                },
+                            )
+                            val info = BiometricPrompt.PromptInfo.Builder()
+                                .setTitle("Confirm Biometric Enrollment")
+                                .setSubtitle(if (sb) "Hardware StrongBox" else "Hardware TEE")
+                                .setNegativeButtonText("Cancel")
+                                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                                .build()
+                            prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Continue") }
+                }
+            }
+        }
+    }
+
+    bioRevokeDialog?.let { mode ->
+        var pw by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf<String?>(null) }
+        SecureModalDialog(captureProtection = settings.captureProtection, onDismissRequest = { bioRevokeDialog = null }) {
+            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    if (mode == BioEnrollMode.LOGIN) "Disable Biometric Login?" else "Disable In-App Biometrics?",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                SecurePasswordField(value = pw, onValueChange = { pw = it; err = null }, label = "Master Password")
+                err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { bioRevokeDialog = null }, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                    Button(
+                        enabled = pw.isNotEmpty(),
+                        onClick = {
+                            val bytes = pw.encodeToByteArray()
+                            try {
+                                if (mode == BioEnrollMode.LOGIN) {
+                                    val slotId = container.biometricKeystore.activeSlotId()
+                                    if (slotId != null) {
+                                        container.engine.revokeBiometricSlot(epoch, bytes.copyOf(), slotId)
+                                    }
+                                    container.biometricKeystore.clearAll()
+                                    statusMsg = "Biometric Login disabled."
+                                } else {
+                                    container.engine.revokeInAppBioReauth(epoch, bytes.copyOf())
+                                    container.biometricKeystore.clearReauth()
+                                    statusMsg = "Biometric In-App Actions disabled."
+                                }
+                                isError = false
+                                bioRevokeDialog = null
+                                reloadStatus()
+                            } catch (t: Throwable) {
+                                err = t.message ?: "Failed disabling biometrics."
+                            } finally {
+                                bytes.fill(0)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Disable") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(
+    text: String,
+    container: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.78f),
+    content: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Surface(shape = RoundedCornerShape(12.dp), color = container) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = content,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+        )
     }
 }
 

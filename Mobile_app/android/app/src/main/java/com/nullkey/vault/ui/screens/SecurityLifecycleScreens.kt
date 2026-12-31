@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -44,10 +45,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nullkey.vault.AppContainer
 import com.nullkey.vault.ui.components.SecureModalDialog
+import com.nullkey.vault.ui.components.SecurePasswordField
+import com.nullkey.vault.ui.components.SensitiveActionAuthSheet
 import uniffi.apm_mobile_ffi.GeneratedRecoveryCodesBytes
 import uniffi.apm_mobile_ffi.GeneratedShamirKitBytes
 import uniffi.apm_mobile_ffi.ProfileSummaryView
@@ -187,21 +190,17 @@ fun PasswordRotationScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        OutlinedTextField(
+        SecurePasswordField(
             value = currentPw,
             onValueChange = { currentPw = it },
-            label = { Text("Current Master Password") },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = "Current Master Password",
+            imeAction = ImeAction.Next,
         )
-        OutlinedTextField(
+        SecurePasswordField(
             value = newPw,
             onValueChange = { newPw = it },
-            label = { Text("New Master Password") },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = "New Master Password",
+            imeAction = ImeAction.Done,
         )
         statusMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         Button(
@@ -290,13 +289,11 @@ fun TwofaAndRecoveryScreen(
             Text("Login 2FA & Emergency Codes", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
 
-        OutlinedTextField(
+        SecurePasswordField(
             value = pw,
             onValueChange = { pw = it },
-            label = { Text("Master Password (for changes)") },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = "Master Password (for changes)",
+            imeAction = ImeAction.Done,
         )
 
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -506,13 +503,11 @@ fun ShamirKitScreen(
             },
             style = MaterialTheme.typography.titleMedium,
         )
-        OutlinedTextField(
+        SecurePasswordField(
             value = pw,
             onValueChange = { pw = it },
-            label = { Text("Current Master Password") },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = "Current Master Password",
+            imeAction = ImeAction.Done,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { threshold = (threshold - 1).coerceAtLeast(2) }) { Text("M-") }
@@ -616,13 +611,11 @@ fun LockedShamirRecoveryScreen(
             Text("Also reset Master Password (optional)")
         }
         if (resetPassword) {
-            OutlinedTextField(
+            SecurePasswordField(
                 value = newPw,
                 onValueChange = { newPw = it },
-                label = { Text("New Master Password") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                label = "New Master Password",
+                imeAction = ImeAction.Done,
             )
         }
         msg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -685,8 +678,18 @@ fun DuressSetupScreen(
             )
         }
         Text("Status: ${if (configured) "Configured" else "Not Configured"}", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(value = curPw, onValueChange = { curPw = it }, label = { Text("Current Master Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = duressPw, onValueChange = { duressPw = it }, label = { Text("Secondary Duress Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+        SecurePasswordField(
+            value = curPw,
+            onValueChange = { curPw = it },
+            label = "Current Master Password",
+            imeAction = ImeAction.Next,
+        )
+        SecurePasswordField(
+            value = duressPw,
+            onValueChange = { duressPw = it },
+            label = "Secondary Duress Password",
+            imeAction = ImeAction.Done,
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = seedRealistic, onCheckedChange = { seedRealistic = it })
             Text("Seed realistic decoy entries")
@@ -796,21 +799,26 @@ fun PepperExportScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    var pw by remember { mutableStateOf("") }
+    val settings by container.settings.collectAsState()
+    var pendingAuthBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var showExportAuth by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
 
     val saveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        val pwBytes = pendingAuthBytes
+        pendingAuthBytes = null
+        if (uri == null || pwBytes == null) {
+            pwBytes?.fill(0)
+            return@rememberLauncherForActivityResult
+        }
         val tmp = File(context.cacheDir, "pepper_export_${System.nanoTime()}.key")
-        val pwBytes = pw.encodeToByteArray()
         try {
             container.engine.exportPepperKey(epoch, pwBytes.copyOf(), tmp.absolutePath)
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 tmp.inputStream().use { inp -> inp.copyTo(out) }
             }
-            pw = ""
             msg = "pepper.key exported safely! Store separately from passwords.db / .pqbak."
         } catch (t: Throwable) {
             msg = t.message ?: "Export failed"
@@ -838,20 +846,28 @@ fun PepperExportScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        OutlinedTextField(
-            value = pw,
-            onValueChange = { pw = it },
-            label = { Text("Confirm Master Password") },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
         Button(
-            onClick = { saveLauncher.launch("nullkey-pepper.key") },
-            enabled = pw.isNotEmpty(),
+            onClick = { showExportAuth = true },
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("Export pepper.key via Storage Picker") }
+        ) { Text("Verify & Export pepper.key") }
         msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+    }
+
+    if (showExportAuth) {
+        SensitiveActionAuthSheet(
+            container = container,
+            epoch = epoch,
+            captureProtection = settings.captureProtection,
+            title = "Export pepper.key",
+            description = "Verify with biometrics or Master Password before exporting your device pepper key.",
+            confirmLabel = "Choose Destination",
+            onDismiss = { showExportAuth = false },
+            onAuthenticated = { bytes, _ ->
+                showExportAuth = false
+                pendingAuthBytes = bytes
+                saveLauncher.launch("nullkey-pepper.key")
+            },
+        )
     }
 }
 

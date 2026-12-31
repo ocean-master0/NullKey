@@ -704,9 +704,17 @@ pub fn export_pepper_file(
     cfg: &AppConfig,
     session: &VaultSession,
     master_password_bytes: Vec<u8>,
+    bio_verified: bool,
     dest_path: &str,
 ) -> Result<(), MobileError> {
-    let _ = require_real_pw(session, master_password_bytes)?;
+    if session.is_duress {
+        return Err(MobileError::AuthFailed {
+            msg: "pepper.key export unavailable in this session".into(),
+        });
+    }
+    if !bio_verified {
+        let _ = require_real_pw(session, master_password_bytes)?;
+    }
     let trimmed = dest_path.trim();
     if trimmed.is_empty() {
         return Err(MobileError::InvalidInput {

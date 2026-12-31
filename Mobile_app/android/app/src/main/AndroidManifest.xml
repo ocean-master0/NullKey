@@ -42,7 +42,8 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.NullKey" />
+            android:theme="@style/Theme.NullKey"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Zero-UI shortcut trampoline for instant Lock Now. -->
         <activity

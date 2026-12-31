@@ -25,7 +25,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,15 +35,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.nullkey.vault.AppContainer
 import com.nullkey.vault.R
+import com.nullkey.vault.ui.components.SecurePasswordField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,6 +69,7 @@ fun OnboardingScreen(
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
 
     val strength = remember(password) {
         if (password.isEmpty()) null
@@ -101,13 +105,12 @@ fun OnboardingScreen(
             color = MaterialTheme.colorScheme.surfaceContainer,
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                SecurePasswordField(
                     value = password,
                     onValueChange = { password = it; errorMsg = null },
-                    label = { Text("Master Password (min 12 chars recommended)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    label = "Master Password (min 12 chars recommended)",
+                    imeAction = ImeAction.Next,
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                 )
                 if (strength != null) {
                     Text(
@@ -116,13 +119,12 @@ fun OnboardingScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                OutlinedTextField(
+                SecurePasswordField(
                     value = confirm,
                     onValueChange = { confirm = it; errorMsg = null },
-                    label = { Text("Confirm Master Password") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    label = "Confirm Master Password",
+                    imeAction = ImeAction.Done,
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
@@ -223,6 +225,7 @@ fun UnlockScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var kdfWarning by remember { mutableStateOf<UInt?>(null) }
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
 
     val slotId = remember { container.biometricKeystore.activeSlotId() }
     val usedStrongBox = remember { container.biometricKeystore.usedStrongBox() }
@@ -262,13 +265,12 @@ fun UnlockScreen(
         }
         Spacer(modifier = Modifier.height(24.dp))
 
-        OutlinedTextField(
+        SecurePasswordField(
             value = password,
             onValueChange = { password = it; errorMsg = null },
-            label = { Text("Master Password") },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            label = "Master Password",
+            imeAction = ImeAction.Done,
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
         )
         if (errorMsg != null) {
             Spacer(modifier = Modifier.height(8.dp))

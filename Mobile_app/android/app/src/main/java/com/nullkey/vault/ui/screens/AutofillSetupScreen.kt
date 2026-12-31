@@ -7,14 +7,19 @@ import android.view.autofill.AutofillManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -22,32 +27,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nullkey.vault.AppContainer
 import com.nullkey.vault.autofill.BrowserCertAllowlist
+import com.nullkey.vault.ui.components.PreferenceSwitchRow
+import com.nullkey.vault.ui.components.SensitiveActionAuthSheet
+import com.nullkey.vault.ui.components.bringIntoViewOnFocus
 import uniffi.apm_mobile_ffi.CustomTrustedBrowserView
 
 /**
  * `SCR-16` Chrome 135+ Autofill Setup Guide:
- * - Step 1: Android System Preferred Autofill Service (`ACTION_REQUEST_SET_AUTOFILL_SERVICE`).
- * - Step 2: Explicit Chrome 135+ toggle (`Autofill using another service` + restart Chrome).
- * - IME Privacy Toggle (Inline vs Dropdown).
- * - Per-app / per-domain exclusions (`pkg:` / `dom:`).
- * - Audited "Trust Custom Browser" escape hatch (for Cromite / IronFox / self-built browsers).
+ * - Uses `PreferenceSwitchRow` (`#1`), `bringIntoViewOnFocus` + `ImeAction` (`#3`),
+ *   and Tier-1 `SensitiveActionAuthSheet` (`#8` biometric or Master Password!).
  */
 @Composable
 fun AutofillSetupScreen(
@@ -56,6 +63,8 @@ fun AutofillSetupScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val settings by container.settings.collectAsState()
     val autofillMgr = remember(context) { context.getSystemService(AutofillManager::class.java) }
     val enabledSystem = remember(autofillMgr) { autofillMgr?.hasEnabledAutofillServices() == true }
     var imeInline by remember { mutableStateOf(BrowserCertAllowlist.isImeInlineEnabled(context)) }
@@ -64,7 +73,7 @@ fun AutofillSetupScreen(
     var customBrowsers by remember { mutableStateOf<List<CustomTrustedBrowserView>>(emptyList()) }
     var customPkg by remember { mutableStateOf("") }
     var customCert by remember { mutableStateOf("") }
-    var masterPw by remember { mutableStateOf("") }
+    var showTrustAuth by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
 
     fun reload() {
@@ -80,7 +89,7 @@ fun AutofillSetupScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -122,19 +131,16 @@ fun AutofillSetupScreen(
         }
 
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.padding(16.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Inline Keyboard Suggestions", style = MaterialTheme.typography.titleMedium)
-                    Text("Turn OFF for IME privacy (falls back to dropdown popup).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(
-                    checked = imeInline,
-                    onCheckedChange = {
-                        imeInline = it
-                        BrowserCertAllowlist.setImeInlineEnabled(context, it)
-                    },
-                )
-            }
+            PreferenceSwitchRow(
+                icon = Icons.Rounded.Keyboard,
+                title = "Inline Keyboard Suggestions",
+                subtitle = "Turn OFF for IME privacy (falls back to dropdown popup).",
+                checked = imeInline,
+                onCheckedChange = {
+                    imeInline = it
+                    BrowserCertAllowlist.setImeInlineEnabled(context, it)
+                },
+            )
         }
 
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -142,7 +148,7 @@ fun AutofillSetupScreen(
                 Text("Autofill Exclusions (${exclusions.size})", style = MaterialTheme.typography.titleMedium)
                 exclusions.forEach { ex ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(ex, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                        Text(ex, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         OutlinedButton(onClick = { runCatching { container.engine.setAutofillExclusion(epoch, ex, false); reload() } }) {
                             Text("Remove")
                         }
@@ -153,7 +159,9 @@ fun AutofillSetupScreen(
                     onValueChange = { newExclusion = it },
                     label = { Text("pkg:com.example.bank or dom:bank.com") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
                 )
                 Button(
                     onClick = {
@@ -176,19 +184,31 @@ fun AutofillSetupScreen(
                 customBrowsers.forEach { b ->
                     Text("${b.packageName} (${b.certSha256.take(12)}…)", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                 }
-                OutlinedTextField(value = customPkg, onValueChange = { customPkg = it }, label = { Text("Package name (e.g. org.cromite.cromite)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = customCert, onValueChange = { customCert = it }, label = { Text("64-hex SHA-256 cert fingerprint") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = masterPw, onValueChange = { masterPw = it }, label = { Text("Master Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = customPkg,
+                    onValueChange = { customPkg = it },
+                    label = { Text("Package name (e.g. org.cromite.cromite)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
+                )
+                OutlinedTextField(
+                    value = customCert,
+                    onValueChange = { customCert = it },
+                    label = { Text("64-hex SHA-256 cert fingerprint") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
+                )
                 Button(
                     onClick = {
-                        val bytes = masterPw.encodeToByteArray()
-                        try {
-                            container.engine.addCustomTrustedBrowser(epoch, bytes.copyOf(), customPkg.trim(), customCert.trim())
-                            customPkg = ""; customCert = ""; masterPw = ""; reload(); msg = "Custom browser trusted & audited."
-                        } catch (t: Throwable) {
-                            msg = t.message
-                        } finally {
-                            bytes.fill(0)
+                        if (customPkg.isBlank() || customCert.isBlank()) {
+                            msg = "Enter package name and 64-hex cert fingerprint."
+                        } else {
+                            focusManager.clearFocus()
+                            showTrustAuth = true
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -197,5 +217,32 @@ fun AutofillSetupScreen(
         }
 
         msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+        Spacer(modifier = Modifier.height(120.dp))
+    }
+
+    if (showTrustAuth) {
+        SensitiveActionAuthSheet(
+            container = container,
+            epoch = epoch,
+            captureProtection = settings.captureProtection,
+            title = "Trust Custom Browser",
+            description = "Confirm trusting '${customPkg.trim()}' with fingerprint ${customCert.trim().take(12)}…",
+            confirmLabel = "Trust",
+            onDismiss = { showTrustAuth = false },
+            onAuthenticated = { pwBytes, _ ->
+                showTrustAuth = false
+                try {
+                    container.engine.addCustomTrustedBrowser(epoch, pwBytes.copyOf(), customPkg.trim(), customCert.trim())
+                    customPkg = ""
+                    customCert = ""
+                    reload()
+                    msg = "Custom browser trusted & audited."
+                } catch (t: Throwable) {
+                    msg = t.message
+                } finally {
+                    pwBytes.fill(0)
+                }
+            },
+        )
     }
 }

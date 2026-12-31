@@ -329,17 +329,25 @@ pub fn add_custom_browser(
     session: &VaultSession,
     local_state: &LocalStateDb,
     master_password_bytes: Vec<u8>,
+    bio_verified: bool,
     package_name: &str,
     cert_sha256: &str,
 ) -> Result<(), MobileError> {
-    let raw = Zeroizing::new(master_password_bytes);
-    let pw = std::str::from_utf8(&raw).map_err(|_| MobileError::InvalidInput {
-        msg: "secret bytes must be valid UTF-8".into(),
-    })?;
-    if session.is_duress || !session.verify_master_password(pw)? {
+    if session.is_duress {
         return Err(MobileError::AuthFailed {
-            msg: "current master password is incorrect".into(),
+            msg: "custom browser trust unavailable in this session".into(),
         });
+    }
+    if !bio_verified {
+        let raw = Zeroizing::new(master_password_bytes);
+        let pw = std::str::from_utf8(&raw).map_err(|_| MobileError::InvalidInput {
+            msg: "secret bytes must be valid UTF-8".into(),
+        })?;
+        if !session.verify_master_password(pw)? {
+            return Err(MobileError::AuthFailed {
+                msg: "current master password is incorrect".into(),
+            });
+        }
     }
     let clean_cert = normalize_cert_hex(cert_sha256).ok_or_else(|| MobileError::InvalidInput {
         msg: "certificate SHA-256 must be 64 hex characters".into(),

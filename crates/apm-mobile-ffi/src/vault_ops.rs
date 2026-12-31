@@ -62,6 +62,8 @@ const SETTING_LOCK_SCREEN_OFF: &str = "mobile_lock_on_screen_off";
 const SETTING_CAPTURE_PROT: &str = "mobile_capture_protection";
 const SETTING_CLIPBOARD_SECS: &str = "mobile_clipboard_clear_secs";
 const SETTING_STRICT_OFFLINE: &str = "mobile_strict_offline_mode";
+const SETTING_BIO_REAUTH_HASH: &str = "mobile_bio_reauth_hmac_hex";
+const BIO_REAUTH_LABEL: &[u8] = b"nullkey-bio-reauth-v1";
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -90,6 +92,112 @@ fn verify_pw(session: &VaultSession, pw_bytes: Vec<u8>) -> Result<(), MobileErro
             msg: "current master password is incorrect".into(),
         });
     }
+    Ok(())
+}
+
+fn verify_tier1_auth(
+    session: &VaultSession,
+    pw_bytes: Vec<u8>,
+    bio_verified: bool,
+) -> Result<(), MobileError> {
+    if session.is_duress {
+        return Err(MobileError::AuthFailed {
+            msg: "action unavailable in this session".into(),
+        });
+    }
+    if bio_verified {
+        return Ok(());
+    }
+    verify_pw(session, pw_bytes)
+}
+
+fn compute_reauth_mac(session: &VaultSession, raw_secret: &[u8]) -> [u8; 32] {
+    let mut msg = Zeroizing::new(Vec::with_capacity(
+        BIO_REAUTH_LABEL.len() + raw_secret.len(),
+    ));
+    msg.extend_from_slice(BIO_REAUTH_LABEL);
+    msg.extend_from_slice(raw_secret);
+    apm_crypto::kdf::hmac_sha3_256(session.dek(), &msg)
+}
+
+pub fn has_in_app_bio_reauth(session: &VaultSession) -> Result<bool, MobileError> {
+    if session.is_duress {
+        return Ok(false);
+    }
+    Ok(session
+        .db
+        .get_setting::<String>(SETTING_BIO_REAUTH_HASH)?
+        .map(|s| s.len() == 64)
+        .unwrap_or(false))
+}
+
+pub fn enroll_in_app_bio_reauth(
+    session: &VaultSession,
+    master_password_bytes: Vec<u8>,
+    raw_secret_bytes: Vec<u8>,
+) -> Result<(), MobileError> {
+    verify_pw(session, master_password_bytes)?;
+    let raw = Zeroizing::new(raw_secret_bytes);
+    if raw.len() != 32 {
+        return Err(MobileError::InvalidInput {
+            msg: "raw_reauth_secret must be exactly 32 bytes".into(),
+        });
+    }
+    let mac = compute_reauth_mac(session, &raw);
+    session
+        .db
+        .save_setting(SETTING_BIO_REAUTH_HASH, &hex::encode(mac))?;
+    let _ = append_sealed_audit_event(
+        &session.db,
+        session.dek(),
+        "BIO_REAUTH_ENROLLED",
+        "info",
+        "Class-3 biometric re-authentication enabled for Tier 1 in-app actions",
+    );
+    Ok(())
+}
+
+pub fn verify_in_app_bio_reauth(
+    session: &VaultSession,
+    raw_secret_bytes: Vec<u8>,
+) -> Result<bool, MobileError> {
+    if session.is_duress {
+        return Ok(false);
+    }
+    let raw = Zeroizing::new(raw_secret_bytes);
+    if raw.len() != 32 {
+        return Err(MobileError::InvalidInput {
+            msg: "raw_reauth_secret must be exactly 32 bytes".into(),
+        });
+    }
+    let Some(stored_hex) = session.db.get_setting::<String>(SETTING_BIO_REAUTH_HASH)? else {
+        return Ok(false);
+    };
+    let Ok(stored_bytes) = hex::decode(stored_hex.trim()) else {
+        return Ok(false);
+    };
+    if stored_bytes.len() != 32 {
+        return Ok(false);
+    }
+    let computed = compute_reauth_mac(session, &raw);
+    Ok(apm_crypto::kdf::constant_time_eq(&computed, &stored_bytes))
+}
+
+pub fn revoke_in_app_bio_reauth(
+    session: &VaultSession,
+    master_password_bytes: Vec<u8>,
+) -> Result<(), MobileError> {
+    verify_pw(session, master_password_bytes)?;
+    session
+        .db
+        .save_setting(SETTING_BIO_REAUTH_HASH, &String::new())?;
+    let _ = append_sealed_audit_event(
+        &session.db,
+        session.dek(),
+        "BIO_REAUTH_REVOKED",
+        "info",
+        "Class-3 biometric in-app re-authentication disabled",
+    );
     Ok(())
 }
 
@@ -1033,9 +1141,10 @@ pub fn get_audit_log(
 pub fn ack_audit_alerts(
     session: &VaultSession,
     master_password_bytes: Vec<u8>,
+    bio_verified: bool,
     last_seq: i64,
 ) -> Result<(), MobileError> {
-    verify_pw(session, master_password_bytes)?;
+    verify_tier1_auth(session, master_password_bytes, bio_verified)?;
     acknowledge_audit_alerts_sealed(&session.db, session.dek(), last_seq)?;
     Ok(())
 }
@@ -1138,9 +1247,12 @@ pub fn update_lock_on_screen_off(session: &VaultSession, enabled: bool) -> Resul
 pub fn update_capture_protection(
     session: &VaultSession,
     master_password_bytes: Vec<u8>,
+    bio_verified: bool,
     enabled: bool,
 ) -> Result<(), MobileError> {
-    verify_pw(session, master_password_bytes)?;
+    if !enabled {
+        verify_tier1_auth(session, master_password_bytes, bio_verified)?;
+    }
     session.db.save_setting(SETTING_CAPTURE_PROT, &enabled)?;
     let _ = append_sealed_audit_event(
         &session.db,
@@ -1149,6 +1261,8 @@ pub fn update_capture_protection(
         if enabled { "info" } else { "warn" },
         if enabled {
             "FLAG_SECURE screenshot protection enabled"
+        } else if bio_verified {
+            "FLAG_SECURE screenshot protection disabled (AUTH:bio_reauth)"
         } else {
             "FLAG_SECURE screenshot protection disabled by user"
         },
@@ -1161,12 +1275,17 @@ pub fn update_strict_offline_mode(
     net_guard: &OutboundNetGuard,
     enabled: bool,
     master_password_bytes: Option<Vec<u8>>,
+    bio_verified: bool,
 ) -> Result<(), MobileError> {
     if !enabled {
-        let pw = master_password_bytes.ok_or_else(|| MobileError::AuthFailed {
-            msg: "master password required to disable Strict Offline Mode".into(),
-        })?;
-        verify_pw(session, pw)?;
+        if bio_verified {
+            verify_tier1_auth(session, Vec::new(), true)?;
+        } else {
+            let pw = master_password_bytes.ok_or_else(|| MobileError::AuthFailed {
+                msg: "master password required to disable Strict Offline Mode".into(),
+            })?;
+            verify_pw(session, pw)?;
+        }
     }
     session.db.save_setting(SETTING_STRICT_OFFLINE, &enabled)?;
     net_guard.set_strict_offline(enabled);

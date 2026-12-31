@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apm_core::audit_log::MAX_AUDIT_ROWS;
 use apm_core::auth::VaultSession;
@@ -20,7 +20,7 @@ use apm_core::db::Database;
 use apm_core::local_state::{LocalStateDb, MAX_NET_LOG_ROWS};
 use apm_core::password_utils::{
     calculate_password_strength, estimate_crack_time, estimate_entropy_bits, generate_password,
-    get_strength_label,
+    generate_password_custom, get_strength_label,
 };
 use apm_core::passwords::{MAX_PASSWORD_HISTORY, list_password_summaries};
 use apm_core::sync_delta::{SYNC_SCHEMA_VERSION, migrate_db_to_v3_sync_schema};
@@ -93,6 +93,7 @@ pub struct MobileVaultEngine {
     session_epoch: AtomicU64,
     last_activity_unix: AtomicU64,
     active_sync_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    bio_reauth_permit: Mutex<Option<(u64, Instant)>>,
     runtime: OnceLock<tokio::runtime::Runtime>,
 }
 
@@ -210,6 +211,21 @@ impl MobileVaultEngine {
         Ok(next_epoch)
     }
 
+    fn take_valid_bio_permit(&self, expected_epoch: u64) -> bool {
+        if let Ok(mut guard) = self.bio_reauth_permit.lock()
+            && let Some((permit_epoch, expires_at)) = guard.take()
+        {
+            return permit_epoch == expected_epoch && Instant::now() <= expires_at;
+        }
+        false
+    }
+
+    fn clear_bio_permit(&self) {
+        if let Ok(mut guard) = self.bio_reauth_permit.lock() {
+            *guard = None;
+        }
+    }
+
     fn check_kdf_memory_policy(&self, cfg: &AppConfig) -> Result<Option<u32>, MobileError> {
         if !cfg.paths.db_path().exists() {
             return Ok(None);
@@ -265,6 +281,7 @@ impl MobileVaultEngine {
             session_epoch: AtomicU64::new(0),
             last_activity_unix: AtomicU64::new(unix_now().max(0) as u64),
             active_sync_cancel: Mutex::new(None),
+            bio_reauth_permit: Mutex::new(None),
             runtime: OnceLock::new(),
         }))
     }
@@ -404,6 +421,7 @@ impl MobileVaultEngine {
     pub fn lock_vault(&self) {
         self.cancel_active_sync();
         self.qsafe_lock_all();
+        self.clear_bio_permit();
         self.session_epoch.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = self.session.write() {
             *guard = None;
@@ -464,6 +482,26 @@ impl MobileVaultEngine {
             include_lower,
             include_digits,
             include_special,
+        )?;
+        Ok(pw.as_bytes().to_vec())
+    }
+
+    pub fn generate_password_custom(
+        &self,
+        length: u32,
+        include_upper: bool,
+        include_lower: bool,
+        include_digits: bool,
+        include_special: bool,
+        exclude_ambiguous: bool,
+    ) -> Result<Vec<u8>, MobileError> {
+        let pw = generate_password_custom(
+            length as usize,
+            include_upper,
+            include_lower,
+            include_digits,
+            include_special,
+            exclude_ambiguous,
         )?;
         Ok(pw.as_bytes().to_vec())
     }
@@ -920,8 +958,9 @@ impl MobileVaultEngine {
         master_password_utf8: Vec<u8>,
         last_seq: i64,
     ) -> Result<(), MobileError> {
+        let bio_ok = master_password_utf8.is_empty() && self.take_valid_bio_permit(expected_epoch);
         self.with_unlocked(expected_epoch, |s| {
-            vault_ops::ack_audit_alerts(s, master_password_utf8, last_seq)
+            vault_ops::ack_audit_alerts(s, master_password_utf8, bio_ok, last_seq)
         })
     }
 
@@ -983,8 +1022,11 @@ impl MobileVaultEngine {
         master_password_utf8: Vec<u8>,
         enabled: bool,
     ) -> Result<(), MobileError> {
+        let bio_ok = !enabled
+            && master_password_utf8.is_empty()
+            && self.take_valid_bio_permit(expected_epoch);
         self.with_unlocked(expected_epoch, |s| {
-            vault_ops::update_capture_protection(s, master_password_utf8, enabled)
+            vault_ops::update_capture_protection(s, master_password_utf8, bio_ok, enabled)
         })
     }
 
@@ -1005,8 +1047,57 @@ impl MobileVaultEngine {
         enabled: bool,
         master_password_utf8: Option<Vec<u8>>,
     ) -> Result<(), MobileError> {
+        let use_bio = !enabled
+            && master_password_utf8.as_ref().is_some_and(|v| v.is_empty())
+            && self.take_valid_bio_permit(expected_epoch);
         self.with_unlocked(expected_epoch, |s| {
-            vault_ops::update_strict_offline_mode(s, &self.net_guard, enabled, master_password_utf8)
+            vault_ops::update_strict_offline_mode(
+                s,
+                &self.net_guard,
+                enabled,
+                master_password_utf8,
+                use_bio,
+            )
+        })
+    }
+
+    pub fn has_in_app_bio_reauth(&self, expected_epoch: u64) -> Result<bool, MobileError> {
+        self.with_unlocked(expected_epoch, vault_ops::has_in_app_bio_reauth)
+    }
+
+    pub fn enroll_in_app_bio_reauth(
+        &self,
+        expected_epoch: u64,
+        master_password_utf8: Vec<u8>,
+        raw_reauth_secret: Vec<u8>,
+    ) -> Result<(), MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            vault_ops::enroll_in_app_bio_reauth(s, master_password_utf8, raw_reauth_secret)
+        })
+    }
+
+    pub fn grant_in_app_bio_permit(
+        &self,
+        expected_epoch: u64,
+        raw_reauth_secret: Vec<u8>,
+    ) -> Result<bool, MobileError> {
+        let ok = self.with_unlocked(expected_epoch, |s| {
+            vault_ops::verify_in_app_bio_reauth(s, raw_reauth_secret)
+        })?;
+        if ok && let Ok(mut guard) = self.bio_reauth_permit.lock() {
+            *guard = Some((expected_epoch, Instant::now() + Duration::from_secs(30)));
+        }
+        Ok(ok)
+    }
+
+    pub fn revoke_in_app_bio_reauth(
+        &self,
+        expected_epoch: u64,
+        master_password_utf8: Vec<u8>,
+    ) -> Result<(), MobileError> {
+        self.clear_bio_permit();
+        self.with_unlocked(expected_epoch, |s| {
+            vault_ops::revoke_in_app_bio_reauth(s, master_password_utf8)
         })
     }
 
@@ -1465,9 +1556,10 @@ impl MobileVaultEngine {
         master_password_utf8: Vec<u8>,
         dest_path: String,
     ) -> Result<(), MobileError> {
+        let bio_ok = master_password_utf8.is_empty() && self.take_valid_bio_permit(expected_epoch);
         let cfg = self.active_config();
         self.with_unlocked(expected_epoch, |s| {
-            lifecycle_ops::export_pepper_file(&cfg, s, master_password_utf8, &dest_path)
+            lifecycle_ops::export_pepper_file(&cfg, s, master_password_utf8, bio_ok, &dest_path)
         })
     }
 
@@ -1531,11 +1623,13 @@ impl MobileVaultEngine {
         package_name: String,
         cert_sha256: String,
     ) -> Result<(), MobileError> {
+        let bio_ok = master_password_utf8.is_empty() && self.take_valid_bio_permit(expected_epoch);
         self.with_unlocked(expected_epoch, |s| {
             autofill_ops::add_custom_browser(
                 s,
                 &self.local_state,
                 master_password_utf8,
+                bio_ok,
                 &package_name,
                 &cert_sha256,
             )
@@ -1567,8 +1661,15 @@ impl MobileVaultEngine {
         master_password_utf8: Vec<u8>,
         device_id: String,
     ) -> Result<bool, MobileError> {
+        let bio_ok = master_password_utf8.is_empty() && self.take_valid_bio_permit(expected_epoch);
         self.with_unlocked(expected_epoch, |s| {
-            sync_ops::revoke_paired_device(s, &self.local_state, master_password_utf8, &device_id)
+            sync_ops::revoke_paired_device(
+                s,
+                &self.local_state,
+                master_password_utf8,
+                bio_ok,
+                &device_id,
+            )
         })
     }
 
@@ -1676,8 +1777,9 @@ impl MobileVaultEngine {
         master_password_utf8: Vec<u8>,
         dest_path: String,
     ) -> Result<u64, MobileError> {
+        let bio_ok = master_password_utf8.is_empty() && self.take_valid_bio_permit(expected_epoch);
         self.with_unlocked(expected_epoch, |s| {
-            sync_ops::export_pqbak_file(s, master_password_utf8, &dest_path)
+            sync_ops::export_pqbak_file(s, master_password_utf8, bio_ok, &dest_path)
         })
     }
 

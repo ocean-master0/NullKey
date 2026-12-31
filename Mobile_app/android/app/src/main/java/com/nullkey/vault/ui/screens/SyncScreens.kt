@@ -42,13 +42,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nullkey.vault.AppContainer
 import com.nullkey.vault.sync.LanSyncCoordinator
 import com.nullkey.vault.sync.SyncOpResult
 import com.nullkey.vault.sync.SyncthingSafWorker
 import com.nullkey.vault.ui.components.SecureModalDialog
+import com.nullkey.vault.ui.components.SecurePasswordField
+import com.nullkey.vault.ui.components.SensitiveActionAuthSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -524,13 +526,15 @@ fun DesktopSyncScreen(
     }
 
     revokeTarget?.let { target ->
-        PasswordConfirmDialog(
+        SensitiveActionAuthSheet(
+            container = container,
+            epoch = epoch,
             captureProtection = captureProtection,
             title = "Revoke '${target.label}'?",
-            description = "Enter your Master Password. Revocation is permanent in `local_state.db`.",
+            description = "Verify with biometrics or Master Password. Revocation is permanent in `local_state.db`.",
             confirmLabel = "Revoke Peer",
             onDismiss = { revokeTarget = null },
-            onConfirm = { pwBytes ->
+            onAuthenticated = { pwBytes, _ ->
                 revokeTarget = null
                 runCatching {
                     container.engine.revokePairedDevice(epoch, pwBytes.copyOf(), target.deviceId)
@@ -546,13 +550,15 @@ fun DesktopSyncScreen(
     }
 
     when (pqbakPasswordDialog) {
-        PqbakDialogMode.PendingExport -> PasswordConfirmDialog(
+        PqbakDialogMode.PendingExport -> SensitiveActionAuthSheet(
+            container = container,
+            epoch = epoch,
             captureProtection = captureProtection,
             title = "Confirm `.pqbak` Export",
-            description = "Re-enter your Master Password before creating the PQ-sealed snapshot.",
+            description = "Verify with biometrics or Master Password before creating the PQ-sealed snapshot.",
             confirmLabel = "Choose Destination",
             onDismiss = { pqbakPasswordDialog = null },
-            onConfirm = { pwBytes ->
+            onAuthenticated = { pwBytes, _ ->
                 pqbakPasswordDialog = PqbakDialogMode.Export(pwBytes)
                 exportPqbakLauncher.launch("nullkey_vault_backup.pqbak")
             },
@@ -632,13 +638,11 @@ fun TwofaDowngradeConfirmDialog(
                 "A paired peer disabled Login 2FA. Enter your Master Password to confirm disabling 2FA on this phone, or Keep 2FA Enabled.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            OutlinedTextField(
+            SecurePasswordField(
                 value = password,
                 onValueChange = { password = it; errorMsg = null },
-                label = { Text("Master Password") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                label = "Master Password",
+                imeAction = ImeAction.Done,
             )
             errorMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -694,13 +698,11 @@ fun BootstrapCommitDialog(
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
             )
-            OutlinedTextField(
+            SecurePasswordField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text("Master Password") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                label = "Master Password",
+                imeAction = ImeAction.Done,
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDiscard) { Text("Discard") }
@@ -731,13 +733,11 @@ private fun PasswordConfirmDialog(
         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(description, style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(
+            SecurePasswordField(
                 value = pw,
                 onValueChange = { pw = it },
-                label = { Text("Master Password") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                label = "Master Password",
+                imeAction = ImeAction.Done,
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("Cancel") }

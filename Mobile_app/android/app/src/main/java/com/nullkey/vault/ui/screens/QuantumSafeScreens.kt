@@ -39,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,7 +57,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
@@ -79,7 +78,9 @@ import com.nullkey.vault.qsafe.SafeImageRef
 import com.nullkey.vault.qsafe.SafeMediaDataSource
 import com.nullkey.vault.qsafe.SafePdfProxyHandle
 import com.nullkey.vault.qsafe.SafSafeStorageBridge
+import com.nullkey.vault.ui.components.PreferenceSwitchRow
 import com.nullkey.vault.ui.components.SecureModalDialog
+import com.nullkey.vault.ui.components.SecurePasswordField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -354,17 +355,16 @@ fun QuantumSafeHomeScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Icon(
                                             if (entry.kind == "folder") Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile,
                                             contentDescription = null,
                                         )
-                                        Column(modifier = Modifier.padding(start = 10.dp)) {
+                                        Column(modifier = Modifier.padding(start = 10.dp).weight(1f)) {
                                             Text(entry.name, style = MaterialTheme.typography.titleSmall)
                                             Text(
                                                 "${entry.category} · ${entry.plainSize} B${if (entry.noCopy) " · NO_COPY" else ""}",
@@ -373,7 +373,9 @@ fun QuantumSafeHomeScreen(
                                         }
                                     }
                                     if (entry.kind == "file") {
-                                        Switch(
+                                        PreferenceSwitchRow(
+                                            title = "No-copy protection",
+                                            subtitle = "Blocks exporting a plaintext copy",
                                             checked = entry.noCopy,
                                             onCheckedChange = { flag ->
                                                 runCatching {
@@ -412,13 +414,11 @@ fun QuantumSafeHomeScreen(
                     "Streams encrypted `.nkblob` files read-only via seekable `ParcelFileDescriptor` (`pread`). Zero temp plaintext on disk.",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                OutlinedTextField(
+                SecurePasswordField(
                     value = pendingSafPw,
                     onValueChange = { pendingSafPw = it },
-                    label = { Text("Safe Password") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    label = "Safe Password",
+                    imeAction = ImeAction.Done,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { pendingSafUri = null; pendingSafPw = "" }, modifier = Modifier.weight(1f)) {
@@ -851,7 +851,12 @@ private fun CreateSafeDialog(
                     FilterChip(selected = mode == id, onClick = { mode = id }, label = { Text(text) })
                 }
             }
-            OutlinedTextField(value = pw, onValueChange = { pw = it }, label = { Text("Safe Password (min 8 chars)") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+            SecurePasswordField(
+                value = pw,
+                onValueChange = { pw = it },
+                label = "Safe Password (min 8 chars)",
+                imeAction = ImeAction.Done,
+            )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
                 Button(
@@ -897,7 +902,12 @@ private fun UnlockSafeDialog(
     SecureModalDialog(captureProtection = captureProtection, onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Unlock '${safe.label}'", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            OutlinedTextField(value = pw, onValueChange = { pw = it }, label = { Text("Safe Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+            SecurePasswordField(
+                value = pw,
+                onValueChange = { pw = it },
+                label = "Safe Password",
+                imeAction = ImeAction.Done,
+            )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
                 Button(

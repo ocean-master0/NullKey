@@ -11,12 +11,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,11 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.nullkey.vault.AppContainer
 import com.nullkey.vault.ui.components.ExpressiveHealthGauge
-import com.nullkey.vault.ui.components.SecureModalDialog
+import com.nullkey.vault.ui.components.PreferenceSwitchRow
+import com.nullkey.vault.ui.components.SensitiveActionAuthSheet
 import uniffi.apm_mobile_ffi.AuditListView
 import uniffi.apm_mobile_ffi.NetworkActivityView
 import uniffi.apm_mobile_ffi.PhishingReportView
@@ -100,27 +100,20 @@ fun SecurityHubScreen(
         }
 
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.padding(16.dp).fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Strict Offline Mode", style = MaterialTheme.typography.titleMedium)
-                    Text("Blocks HIBP and all non-LAN outbound calls in Rust.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(
-                    checked = settings.strictOfflineMode,
-                    onCheckedChange = { wantEnabled ->
-                        if (wantEnabled) {
-                            runCatching { container.engine.setStrictOfflineMode(epoch, true, null) }
-                                .onSuccess { container.refreshSettings() }
-                        } else {
-                            pwPromptPurpose = "disable_offline"
-                        }
-                    },
-                )
-            }
+            PreferenceSwitchRow(
+                icon = Icons.Rounded.WifiOff,
+                title = "Strict Offline Mode",
+                subtitle = "Blocks HIBP and all non-LAN outbound calls in Rust.",
+                checked = settings.strictOfflineMode,
+                onCheckedChange = { wantEnabled ->
+                    if (wantEnabled) {
+                        runCatching { container.engine.setStrictOfflineMode(epoch, true, null) }
+                            .onSuccess { container.refreshSettings() }
+                    } else {
+                        pwPromptPurpose = "disable_offline"
+                    }
+                },
+            )
         }
 
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -201,46 +194,36 @@ fun SecurityHubScreen(
     }
 
     if (pwPromptPurpose != null) {
-        var pw by remember { mutableStateOf("") }
-        var err by remember { mutableStateOf<String?>(null) }
-        SecureModalDialog(
+        val purpose = pwPromptPurpose!!
+        SensitiveActionAuthSheet(
+            container = container,
+            epoch = epoch,
             captureProtection = settings.captureProtection,
-            onDismissRequest = { pwPromptPurpose = null },
-        ) {
-            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Confirm Master Password", style = MaterialTheme.typography.titleLarge)
-                OutlinedTextField(
-                    value = pw,
-                    onValueChange = { pw = it; err = null },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = { pwPromptPurpose = null }, modifier = Modifier.weight(1f)) { Text("Cancel") }
-                    Button(
-                        onClick = {
-                            val bytes = pw.encodeToByteArray()
-                            try {
-                                when (pwPromptPurpose) {
-                                    "disable_offline" -> container.engine.setStrictOfflineMode(epoch, false, bytes.copyOf())
-                                    "ack_audit" -> container.engine.acknowledgeAuditAlerts(epoch, bytes.copyOf(), audit?.lastSeq ?: 0L)
-                                }
-                                container.refreshSettings()
-                                reload()
-                                pwPromptPurpose = null
-                            } catch (t: Throwable) {
-                                err = t.message ?: "Incorrect password"
-                            } finally {
-                                bytes.fill(0)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Confirm") }
+            title = if (purpose == "disable_offline") "Disable Strict Offline Mode?" else "Acknowledge Audit Alerts?",
+            description = if (purpose == "disable_offline") {
+                "Allows explicitly triggered HIBP / Share Relay network calls."
+            } else {
+                "Marks current security audit alerts up to seq #${audit?.lastSeq ?: 0L} as reviewed."
+            },
+            confirmLabel = "Confirm",
+            onDismiss = { pwPromptPurpose = null },
+            onAuthenticated = { bytes, _ ->
+                try {
+                    when (purpose) {
+                        "disable_offline" -> container.engine.setStrictOfflineMode(epoch, false, bytes.copyOf())
+                        "ack_audit" -> container.engine.acknowledgeAuditAlerts(epoch, bytes.copyOf(), audit?.lastSeq ?: 0L)
+                    }
+                    container.refreshSettings()
+                    reload()
+                    pwPromptPurpose = null
+                } catch (t: Throwable) {
+                    statusMsg = t.message ?: "Verification failed"
+                    pwPromptPurpose = null
+                } finally {
+                    bytes.fill(0)
                 }
-            }
-        }
+            },
+        )
     }
 }
 

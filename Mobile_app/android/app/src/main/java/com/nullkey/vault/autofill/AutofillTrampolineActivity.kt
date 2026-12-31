@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
@@ -31,7 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.PasswordCredential
@@ -40,6 +39,7 @@ import androidx.fragment.app.FragmentActivity
 import com.nullkey.vault.NullKeyApp
 import com.nullkey.vault.R
 import com.nullkey.vault.security.FlagSecureHelper
+import com.nullkey.vault.ui.components.SecurePasswordField
 import com.nullkey.vault.ui.theme.NullKeyTheme
 import uniffi.apm_mobile_ffi.AutofillMatchItem
 import uniffi.apm_mobile_ffi.AutofillTargetRequest
@@ -112,13 +112,11 @@ class AutofillTrampolineActivity : FragmentActivity() {
                     ) {
                         Text("NullKey Autofill", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         if (!isUnlocked) {
-                            OutlinedTextField(
+                            SecurePasswordField(
                                 value = pw,
                                 onValueChange = { pw = it; err = null },
-                                label = { Text("Master Password") },
-                                visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
+                                label = "Master Password",
+                                imeAction = ImeAction.Done,
                             )
                             err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -381,9 +381,17 @@ pub fn revoke_paired_device(
     session: &VaultSession,
     local_state: &LocalStateDb,
     master_password_bytes: Vec<u8>,
+    bio_verified: bool,
     device_id: &str,
 ) -> Result<bool, MobileError> {
-    let _ = require_real_pw(session, master_password_bytes)?;
+    if session.is_duress {
+        return Err(MobileError::AuthFailed {
+            msg: "paired device revocation unavailable in this session".into(),
+        });
+    }
+    if !bio_verified {
+        let _ = require_real_pw(session, master_password_bytes)?;
+    }
     let clean = device_id.trim();
     if clean.is_empty() {
         return Err(MobileError::InvalidInput {
@@ -980,9 +988,17 @@ fn handle_sync_commit(
 pub fn export_pqbak_file(
     session: &VaultSession,
     master_password_bytes: Vec<u8>,
+    bio_verified: bool,
     dest_path: &str,
 ) -> Result<u64, MobileError> {
-    let _ = require_real_pw(session, master_password_bytes)?;
+    if session.is_duress {
+        return Err(MobileError::AuthFailed {
+            msg: ".pqbak export unavailable in this session".into(),
+        });
+    }
+    if !bio_verified {
+        let _ = require_real_pw(session, master_password_bytes)?;
+    }
     let trimmed = dest_path.trim();
     if trimmed.is_empty() {
         return Err(MobileError::InvalidInput {

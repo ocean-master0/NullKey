@@ -319,3 +319,112 @@ pub fn estimate_crack_time(score: u8) -> &'static str {
         "Strong if unique and randomly generated"
     }
 }
+
+/// Generate a cryptographically random password with customizable length (`4..=128`),
+/// character classes, and optional ambiguous-character exclusion (`O/0/I/l/1/|`).
+/// Returns `Validation` error if no character class is enabled.
+pub fn generate_password_custom(
+    length: usize,
+    include_upper: bool,
+    include_lower: bool,
+    include_digits: bool,
+    include_special: bool,
+    exclude_ambiguous: bool,
+) -> Result<Zeroizing<String>> {
+    if !(4..=128).contains(&length) {
+        return Err(VaultError::Validation(format!(
+            "password length {length} must be between 4 and 128"
+        )));
+    }
+    let filter = |src: &[u8]| -> Vec<u8> {
+        if !exclude_ambiguous {
+            return src.to_vec();
+        }
+        src.iter()
+            .copied()
+            .filter(|b| !matches!(b, b'O' | b'0' | b'I' | b'l' | b'1' | b'|'))
+            .collect()
+    };
+
+    let mut sets: Vec<Vec<u8>> = Vec::new();
+    let mut alphabet: Vec<u8> = Vec::new();
+
+    if include_upper {
+        let s = filter(UPPER_CHARS);
+        alphabet.extend_from_slice(&s);
+        sets.push(s);
+    }
+    if include_lower {
+        let s = filter(LOWER_CHARS);
+        alphabet.extend_from_slice(&s);
+        sets.push(s);
+    }
+    if include_digits {
+        let s = filter(DIGIT_CHARS);
+        alphabet.extend_from_slice(&s);
+        sets.push(s);
+    }
+    if include_special {
+        let s = filter(SPECIAL_CHARS.as_bytes());
+        alphabet.extend_from_slice(&s);
+        sets.push(s);
+    }
+
+    if alphabet.is_empty() {
+        return Err(VaultError::Validation(
+            "select at least one character type".into(),
+        ));
+    }
+
+    let min_per_type = if length >= sets.len() * 2 {
+        (length / sets.len()).clamp(1, 2)
+    } else if length >= sets.len() {
+        1
+    } else {
+        0
+    };
+    let mut chars: Vec<u8> = Vec::with_capacity(length);
+    for set in &sets {
+        for _ in 0..min_per_type {
+            chars.push(pick_random(set)?);
+        }
+    }
+    while chars.len() < length {
+        chars.push(pick_random(&alphabet)?);
+    }
+    chars.truncate(length);
+
+    for i in (1..chars.len()).rev() {
+        let j = random_index(i + 1)?;
+        chars.swap(i, j);
+    }
+
+    let s = String::from_utf8(chars)
+        .map_err(|e| VaultError::Storage(format!("generated non-utf8 password: {e}")))?;
+    Ok(Zeroizing::new(s))
+}
+
+#[cfg(test)]
+mod custom_gen_tests {
+    use super::*;
+
+    #[test]
+    fn custom_generator_respects_classes_bounds_and_ambiguous_filter() {
+        assert!(generate_password_custom(3, true, true, true, true, false).is_err());
+        assert!(generate_password_custom(129, true, true, true, true, false).is_err());
+        assert!(generate_password_custom(12, false, false, false, false, false).is_err());
+
+        let pin = generate_password_custom(6, false, false, true, false, false).unwrap();
+        assert_eq!(pin.len(), 6);
+        assert!(pin.bytes().all(|b| b.is_ascii_digit()));
+
+        let alpha = generate_password_custom(20, true, true, false, false, true).unwrap();
+        assert_eq!(alpha.len(), 20);
+        assert!(alpha.bytes().all(|b| b.is_ascii_alphabetic()));
+        assert!(!alpha.bytes().any(|b| matches!(b, b'O' | b'I' | b'l')));
+
+        let syms = generate_password_custom(12, false, false, false, true, false).unwrap();
+        assert_eq!(syms.len(), 12);
+        assert!(syms.bytes().all(|b| SPECIAL_CHARS.as_bytes().contains(&b)));
+    }
+}

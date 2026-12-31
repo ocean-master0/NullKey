@@ -107,6 +107,72 @@ class BiometricKeystore(context: Context) {
         prefs.edit().clear().apply()
     }
 
+    // ==================== IN-APP TIER 1 BIOMETRIC RE-AUTH KEY (`#8`) ====================
+
+    fun hasReauthAlias(): Boolean {
+        if (prefs.getString(KEY_REAUTH_CT, null) == null) return false
+        return runCatching { keyStore.containsAlias(REAUTH_ALIAS) }.getOrDefault(false)
+    }
+
+    fun reauthUsedStrongBox(): Boolean = prefs.getBoolean(KEY_REAUTH_STRONGBOX, false)
+
+    fun prepareReauthEnrollCipher(): Pair<Cipher, Boolean> {
+        deleteAlias(REAUTH_ALIAS)
+        val hasStrongBox = appContext.packageManager
+            .hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        val (secretKey, strongBoxUsed) = generateKey(REAUTH_ALIAS, preferStrongBox = hasStrongBox)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+        cipher.updateAAD(REAUTH_AAD)
+        return cipher to strongBoxUsed
+    }
+
+    fun finishReauthEnroll(cipher: Cipher, strongBoxUsed: Boolean): ByteArray {
+        val rawSecret = ByteArray(32)
+        SecureRandom().nextBytes(rawSecret)
+        val ct = cipher.doFinal(rawSecret)
+        val iv = cipher.iv
+        prefs.edit()
+            .putString(KEY_REAUTH_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
+            .putString(KEY_REAUTH_CT, Base64.encodeToString(ct, Base64.NO_WRAP))
+            .putBoolean(KEY_REAUTH_STRONGBOX, strongBoxUsed)
+            .apply()
+        return rawSecret
+    }
+
+    fun prepareReauthUnlockCipher(): Cipher? {
+        val ivB64 = prefs.getString(KEY_REAUTH_IV, null) ?: return null
+        if (!keyStore.containsAlias(REAUTH_ALIAS)) return null
+        return try {
+            val key = keyStore.getKey(REAUTH_ALIAS, null) as SecretKey
+            val iv = Base64.decode(ivB64, Base64.NO_WRAP)
+            Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                updateAAD(REAUTH_AAD)
+            }
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            clearReauth()
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun finishReauthUnlock(cipher: Cipher): ByteArray? {
+        val ctB64 = prefs.getString(KEY_REAUTH_CT, null) ?: return null
+        val ct = Base64.decode(ctB64, Base64.NO_WRAP)
+        return runCatching { cipher.doFinal(ct) }.getOrNull()
+    }
+
+    fun clearReauth() {
+        deleteAlias(REAUTH_ALIAS)
+        prefs.edit()
+            .remove(KEY_REAUTH_IV)
+            .remove(KEY_REAUTH_CT)
+            .remove(KEY_REAUTH_STRONGBOX)
+            .apply()
+    }
+
     private fun deleteAlias(alias: String) {
         runCatching {
             if (keyStore.containsAlias(alias)) {
@@ -173,5 +239,10 @@ class BiometricKeystore(context: Context) {
         private const val KEY_CT = "ct_b64"
         private const val KEY_STRONGBOX = "strongbox"
         private const val PENDING_ALIAS_SUFFIX = "primary"
+        private const val REAUTH_ALIAS = "nullkey_bio_reauth_v1"
+        private const val KEY_REAUTH_IV = "reauth_iv_b64"
+        private const val KEY_REAUTH_CT = "reauth_ct_b64"
+        private const val KEY_REAUTH_STRONGBOX = "reauth_strongbox"
+        private val REAUTH_AAD = "nullkey-bio-reauth-v1".encodeToByteArray()
     }
 }
