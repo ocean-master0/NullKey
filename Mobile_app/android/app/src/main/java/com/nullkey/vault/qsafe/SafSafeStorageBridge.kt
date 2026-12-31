@@ -76,7 +76,7 @@ class SafSafeStorageBridge(
 
     fun exists(relPath: String): Boolean = childUriCache.containsKey(normalizeRelPath(relPath))
 
-    /** Return all indexed relative Safe paths (`safe.header.json`, `manifest.nkidx`, `blobs/*`). */
+    /** Return all indexed relative Safe paths (`safe.header.json`, `manifest.nkidx`, `blobs/<id>`). */
     fun listIndexedRelPaths(): List<String> = childUriCache.keys.sorted()
 
     /** Read `[offset, offset + length)` directly via POSIX `pread` on the SAF FD. */

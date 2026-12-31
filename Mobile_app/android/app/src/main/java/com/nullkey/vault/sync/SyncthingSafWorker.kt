@@ -70,7 +70,7 @@ class SyncthingSafWorker(
         treeUri: Uri,
         profileId: String,
         localDeviceId: String,
-        epoch: Long,
+        epoch: ULong,
         container: com.nullkey.vault.AppContainer,
     ) {
         val resolver = applicationContext.contentResolver

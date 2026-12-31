@@ -232,7 +232,7 @@ class NullKeyAutofillService : AutofillService() {
     private fun parseStructure(structure: AssistStructure): ParsedAutofillFields {
         val out = ParsedAutofillFields()
         for (i in 0 until structure.windowNodeCount) {
-            val root = structure.getWindowAt(i).rootViewNode ?: continue
+            val root = structure.getWindowNodeAt(i).rootViewNode ?: continue
             visitNode(root, out)
         }
         return out
