@@ -62,6 +62,15 @@ impl From<VaultError> for IpcError {
             ),
             VaultError::NotFound(msg) => Self::new("NOT_FOUND", msg),
             VaultError::Migration(msg) => Self::new("MIGRATION_ERROR", msg),
+            VaultError::UnsupportedSchemaVersion {
+                found,
+                max_supported,
+            } => Self::new(
+                "UNSUPPORTED_SCHEMA_VERSION",
+                format!(
+                    "Vault schema v{found} is newer than this version of NullKey supports (max v{max_supported}). Please upgrade NullKey Desktop before opening this vault."
+                ),
+            ),
             VaultError::Storage(msg) => Self::new("STORAGE_ERROR", msg),
             VaultError::Config(msg) => Self::new("CONFIG_ERROR", msg),
             VaultError::Cryptography(c) => Self::from(c),

@@ -67,26 +67,51 @@ pub fn create_backup_platform(
     let cleaned = clean_codes(codes)?;
     let platform_id = Uuid::new_v4().to_string();
 
-    let mut encrypted = Vec::with_capacity(cleaned.len());
-    for c in &cleaned {
-        encrypted.push(encrypt_v3_field_b64(
-            c,
-            vault_dek,
-            CTX_BACKUP_CODE,
-            AAD_BACKUP_CODE,
-        )?);
-    }
-
     let mut conn = db.lock_conn()?;
     let tx = conn.transaction()?;
-    for enc_code in &encrypted {
-        tx.execute(
-            "INSERT INTO backup_codes (
-                platform_id, platform_name, password_id, encrypted_code,
-                crypto_version, is_used, used_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, 3, 0, NULL, CURRENT_TIMESTAMP)",
-            params![platform_id, name, password_id, enc_code],
-        )?;
+    if crate::sync_delta::is_v3_conn(&tx) {
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        let p_uuid: Option<String> = match password_id {
+            Some(pid) => tx
+                .query_row(
+                    "SELECT sync_uuid FROM passwords WHERE id = ?1",
+                    [pid],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        for c in &cleaned {
+            let sync_uuid = Uuid::new_v4().to_string();
+            let aad_v4 = crate::sync_delta::aad_v4_backup_code(&sync_uuid);
+            let enc_code = encrypt_v3_field_b64(c, vault_dek, CTX_BACKUP_CODE, &aad_v4)?;
+            tx.execute(
+                "INSERT INTO backup_codes (
+                    sync_uuid, platform_id, platform_name, password_id, password_sync_uuid,
+                    encrypted_code, crypto_version, is_used, used_at, updated_at, updated_hlc, sync_rev
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 4, 0, NULL, CURRENT_TIMESTAMP, ?7, 1)",
+                params![sync_uuid, platform_id, name, password_id, p_uuid, enc_code, hlc],
+            )?;
+        }
+    } else {
+        let mut encrypted = Vec::with_capacity(cleaned.len());
+        for c in &cleaned {
+            encrypted.push(encrypt_v3_field_b64(
+                c,
+                vault_dek,
+                CTX_BACKUP_CODE,
+                AAD_BACKUP_CODE,
+            )?);
+        }
+        for enc_code in &encrypted {
+            tx.execute(
+                "INSERT INTO backup_codes (
+                    platform_id, platform_name, password_id, encrypted_code,
+                    crypto_version, is_used, used_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, 3, 0, NULL, CURRENT_TIMESTAMP)",
+                params![platform_id, name, password_id, enc_code],
+            )?;
+        }
     }
     tx.commit()?;
     Ok(platform_id)
@@ -121,14 +146,40 @@ pub fn add_backup_codes(
     let (platform_name, password_id) = meta
         .ok_or_else(|| VaultError::NotFound(format!("backup platform {platform_id} not found")))?;
 
-    for enc_code in &encrypted {
-        tx.execute(
-            "INSERT INTO backup_codes (
-                platform_id, platform_name, password_id, encrypted_code,
-                crypto_version, is_used, used_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, 3, 0, NULL, CURRENT_TIMESTAMP)",
-            params![platform_id, platform_name, password_id, enc_code],
-        )?;
+    if crate::sync_delta::is_v3_conn(&tx) {
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        let p_uuid: Option<String> = match password_id {
+            Some(pid) => tx
+                .query_row(
+                    "SELECT sync_uuid FROM passwords WHERE id = ?1",
+                    [pid],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        for c in &cleaned {
+            let sync_uuid = Uuid::new_v4().to_string();
+            let aad_v4 = crate::sync_delta::aad_v4_backup_code(&sync_uuid);
+            let enc_code = encrypt_v3_field_b64(c, vault_dek, CTX_BACKUP_CODE, &aad_v4)?;
+            tx.execute(
+                "INSERT INTO backup_codes (
+                    sync_uuid, platform_id, platform_name, password_id, password_sync_uuid,
+                    encrypted_code, crypto_version, is_used, used_at, updated_at, updated_hlc, sync_rev
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 4, 0, NULL, CURRENT_TIMESTAMP, ?7, 1)",
+                params![sync_uuid, platform_id, platform_name, password_id, p_uuid, enc_code, hlc],
+            )?;
+        }
+    } else {
+        for enc_code in &encrypted {
+            tx.execute(
+                "INSERT INTO backup_codes (
+                    platform_id, platform_name, password_id, encrypted_code,
+                    crypto_version, is_used, used_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, 3, 0, NULL, CURRENT_TIMESTAMP)",
+                params![platform_id, platform_name, password_id, enc_code],
+            )?;
+        }
     }
     tx.commit()?;
     Ok(())
@@ -146,7 +197,7 @@ pub fn list_backup_platforms(db: &Database) -> Result<Vec<BackupPlatformSummary>
             SUM(CASE WHEN is_used = 1 THEN 1 ELSE 0 END) AS used,
             COUNT(*) AS total
          FROM backup_codes
-         GROUP BY platform_id, platform_name, password_id
+         GROUP BY platform_id
          ORDER BY platform_name COLLATE NOCASE ASC",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -169,6 +220,51 @@ pub fn list_backup_codes(
     platform_id: &str,
 ) -> Result<Vec<DecryptedBackupCode>> {
     let conn = db.lock_conn()?;
+    let schema_ver: u32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+        .unwrap_or(2);
+    let mut out = Vec::new();
+    if schema_ver >= 3 {
+        let mut stmt = conn.prepare(
+            "SELECT id, sync_uuid, encrypted_code, crypto_version, is_used, used_at, created_at
+             FROM backup_codes
+             WHERE platform_id = ?1 AND deleted_at_hlc IS NULL
+             ORDER BY is_used ASC, created_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map([platform_id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, sync_uuid, enc_code, cv, is_used, used_at, created_at) = row?;
+            let aad_v4 = crate::sync_delta::aad_v4_backup_code(&sync_uuid);
+            let dec = if cv >= 4 {
+                decrypt_v3_field_b64(&enc_code, vault_dek, CTX_BACKUP_CODE, &aad_v4).or_else(|_| {
+                    decrypt_v3_field_b64(&enc_code, vault_dek, CTX_BACKUP_CODE, AAD_BACKUP_CODE)
+                })
+            } else {
+                decrypt_v3_field_b64(&enc_code, vault_dek, CTX_BACKUP_CODE, AAD_BACKUP_CODE)
+            };
+            out.push(DecryptedBackupCode {
+                id,
+                code: dec
+                    .map(|z| z.to_string())
+                    .unwrap_or_else(|_| "<decrypt failed>".into()),
+                is_used: is_used != 0,
+                used_at,
+                created_at,
+            });
+        }
+        return Ok(out);
+    }
+
     let mut stmt = conn.prepare(
         "SELECT id, encrypted_code, is_used, used_at, created_at
          FROM backup_codes
@@ -185,7 +281,6 @@ pub fn list_backup_codes(
         ))
     })?;
 
-    let mut out = Vec::new();
     for row in rows {
         let (id, enc_code, is_used, used_at, created_at) = row?;
         let code = decrypt_v3_field_b64(&enc_code, vault_dek, CTX_BACKUP_CODE, AAD_BACKUP_CODE)
@@ -204,7 +299,28 @@ pub fn list_backup_codes(
 
 pub fn set_backup_code_used(db: &Database, code_id: i64, is_used: bool) -> Result<()> {
     let conn = db.lock_conn()?;
-    let affected = if is_used {
+    let affected = if crate::sync_delta::is_v3_conn(&conn) {
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        if is_used {
+            conn.execute(
+                "UPDATE backup_codes
+                 SET is_used = 1, used_at = COALESCE(used_at, CURRENT_TIMESTAMP),
+                     updated_at = CURRENT_TIMESTAMP,
+                     base_hlc = updated_hlc, updated_hlc = ?1, sync_rev = sync_rev + 1
+                 WHERE id = ?2",
+                params![hlc, code_id],
+            )?
+        } else {
+            conn.execute(
+                "UPDATE backup_codes
+                 SET is_used = 0, used_at = NULL,
+                     updated_at = CURRENT_TIMESTAMP,
+                     base_hlc = updated_hlc, updated_hlc = ?1, sync_rev = sync_rev + 1
+                 WHERE id = ?2",
+                params![hlc, code_id],
+            )?
+        }
+    } else if is_used {
         conn.execute(
             "UPDATE backup_codes
              SET is_used = 1, used_at = COALESCE(used_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP

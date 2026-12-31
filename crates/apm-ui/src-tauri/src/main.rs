@@ -331,6 +331,11 @@ fn main() {
             commands::sync::sync_list_files,
             commands::sync::sync_delete_file,
             commands::sync::sync_set_auto_sync,
+            // Local Wi-Fi / LAN P2P QR Sync (Zero Cloud)
+            commands::sync_p2p::sync_p2p_status,
+            commands::sync_p2p::sync_p2p_upgrade_to_v3_sync,
+            commands::sync_p2p::sync_p2p_start_session,
+            commands::sync_p2p::sync_p2p_stop_session,
             // AI Assistant & Local Gemma 3 Model Manager
             commands::ai::ai_status,
             commands::ai::ai_chat,

@@ -12,7 +12,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::audit_log::append_sealed_audit_event;
 use crate::config::AppConfig;
-use crate::db::Database;
+use crate::db::{Database, MAX_SUPPORTED_SCHEMA_VERSION};
 use crate::error::{Result, VaultError};
 use crate::fs_security::restrict_file_to_owner;
 use crate::logging::{log_security_event, log_sensitive_operation};
@@ -235,6 +235,12 @@ impl VaultSession {
 
         let db = Database::open(cfg.paths.db_path())?;
         let schema_ver = db.schema_version()?;
+        if schema_ver > MAX_SUPPORTED_SCHEMA_VERSION {
+            return Err(VaultError::UnsupportedSchemaVersion {
+                found: schema_ver,
+                max_supported: MAX_SUPPORTED_SCHEMA_VERSION,
+            });
+        }
 
         // Check if this is a V1 vault (user_version < 2 or missing vault_keys)
         let existing_keys = db.get_vault_keys()?;

@@ -1,8 +1,24 @@
 import React, { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { CloudArrowDown, CloudArrowUp, CloudCheck, PlugsConnected, Trash } from "@phosphor-icons/react";
+import {
+  CloudArrowDown,
+  CloudArrowUp,
+  CloudCheck,
+  DeviceMobile,
+  PlugsConnected,
+  QrCode,
+  ShieldWarning,
+  StopCircle,
+  Trash,
+} from "@phosphor-icons/react";
 import { Badge, Button, FieldLabel, TextInput } from "../../components/UiPrimitives";
-import { callIpc, parseIpcError, type CloudFileInfo, type SyncStatusView } from "../../lib/ipc";
+import {
+  callIpc,
+  parseIpcError,
+  type CloudFileInfo,
+  type P2pSyncStatusView,
+  type SyncStatusView,
+} from "../../lib/ipc";
 
 export const SyncWorkspace: React.FC = () => {
   const [status, setStatus] = useState<SyncStatusView | null>(null);
@@ -13,6 +29,21 @@ export const SyncWorkspace: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [p2pStatus, setP2pStatus] = useState<P2pSyncStatusView | null>(null);
+  const [p2pMode, setP2pMode] = useState<"pair" | "sync">("pair");
+  const [p2pHost, setP2pHost] = useState("");
+  const [p2pBusy, setP2pBusy] = useState(false);
+  const [p2pError, setP2pError] = useState<string | null>(null);
+  const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
+
+  const loadP2pStatus = async () => {
+    try {
+      const st = await callIpc<P2pSyncStatusView>("sync_p2p_status");
+      setP2pStatus(st);
+    } catch {
+      // Non-fatal if locked or unavailable.
+    }
+  };
 
   const loadStatus = async () => {
     try {
@@ -33,7 +64,66 @@ export const SyncWorkspace: React.FC = () => {
 
   useEffect(() => {
     loadStatus();
+    loadP2pStatus();
   }, []);
+
+  useEffect(() => {
+    if (!p2pStatus?.active) return;
+    const poll = window.setInterval(() => {
+      setNowUnix(Math.floor(Date.now() / 1000));
+      void loadP2pStatus();
+    }, 1000);
+    return () => window.clearInterval(poll);
+  }, [p2pStatus?.active]);
+
+  const handleStartP2p = async () => {
+    setP2pBusy(true);
+    setP2pError(null);
+    try {
+      const st = await callIpc<P2pSyncStatusView>("sync_p2p_start_session", {
+        mode: p2pMode,
+        bindPort: null,
+        preferredHost: p2pHost.trim() || null,
+      });
+      setNowUnix(Math.floor(Date.now() / 1000));
+      setP2pStatus(st);
+    } catch (err) {
+      setP2pError(parseIpcError(err).message);
+    } finally {
+      setP2pBusy(false);
+    }
+  };
+
+  const handleStopP2p = async () => {
+    setP2pBusy(true);
+    setP2pError(null);
+    try {
+      await callIpc("sync_p2p_stop_session");
+      await loadP2pStatus();
+    } catch (err) {
+      setP2pError(parseIpcError(err).message);
+    } finally {
+      setP2pBusy(false);
+    }
+  };
+
+  const handleUpgradeV3Sync = async () => {
+    setP2pBusy(true);
+    setP2pError(null);
+    try {
+      const st = await callIpc<P2pSyncStatusView>("sync_p2p_upgrade_to_v3_sync");
+      setP2pStatus(st);
+    } catch (err) {
+      setP2pError(parseIpcError(err).message);
+    } finally {
+      setP2pBusy(false);
+    }
+  };
+
+  const p2pRemaining =
+    p2pStatus?.active && p2pStatus.exp_unix
+      ? Math.max(0, p2pStatus.exp_unix - nowUnix)
+      : 0;
 
   const pickCreds = async () => {
     const picked = await openDialog({
@@ -136,6 +226,184 @@ export const SyncWorkspace: React.FC = () => {
             {message}
           </div>
         )}
+
+        {/* Local Wi-Fi / LAN P2P QR Sync (Zero Cloud) */}
+        <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <DeviceMobile size={16} className="text-[var(--accent-primary)]" />
+                <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                  Local Wi-Fi / LAN P2P Sync (Zero Cloud)
+                </h3>
+              </div>
+              <p className="text-[12px] text-[var(--text-secondary)]">
+                Direct phone pairing via one-time QR (`ML-KEM-1024 + X25519`, `ML-DSA-65 + Ed25519`).
+                Zero cloud servers, 120s TTL, private-CIDR LAN/VPN IPs only.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge tone={(p2pStatus?.schema_version ?? 2) >= 3 ? "emerald" : "warning"}>
+                {(p2pStatus?.schema_version ?? 2) >= 3 ? "Sync Schema v3" : "Schema v2 (Read-Only Sync)"}
+              </Badge>
+              <Badge
+                tone={
+                  p2pStatus?.active
+                    ? "emerald"
+                    : p2pStatus?.state === "completed"
+                      ? "emerald"
+                      : p2pStatus?.state === "error"
+                        ? "danger"
+                        : "neutral"
+                }
+              >
+                {p2pStatus?.active
+                  ? `Waiting (${p2pRemaining}s)`
+                  : p2pStatus?.state === "completed"
+                    ? "Paired / Completed"
+                    : p2pStatus?.state === "expired"
+                      ? "QR Expired"
+                      : p2pStatus?.state === "stopped"
+                        ? "Stopped"
+                        : p2pStatus?.state === "error"
+                          ? "Error"
+                          : "Idle"}
+              </Badge>
+            </div>
+          </div>
+
+          {(p2pStatus?.schema_version ?? 2) < 3 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[12px]">
+              <span className="text-[var(--text-secondary)]">
+                Upgrade vault to <strong>Sync Schema v3</strong> (creates an automatic{" "}
+                <code>.pre_aad_v4.db</code> backup first) to enable full bidirectional CRDT merge
+                with NullKey Mobile.
+              </span>
+              <Button size="sm" variant="secondary" disabled={p2pBusy} onClick={handleUpgradeV3Sync}>
+                Upgrade to Sync v3
+              </Button>
+            </div>
+          )}
+
+          {p2pError && (
+            <div className="rounded-[8px] border border-red-500/25 bg-red-500/10 px-3 py-2 text-[12px] text-[var(--danger)]">
+              {p2pError}
+            </div>
+          )}
+
+          {p2pStatus?.last_message && !p2pError && (
+            <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-[12px] text-[var(--text-secondary)]">
+              {p2pStatus.last_message}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex gap-1.5">
+              <Button
+                size="sm"
+                variant={p2pMode === "pair" ? "primary" : "secondary"}
+                disabled={p2pBusy || p2pStatus?.active}
+                onClick={() => setP2pMode("pair")}
+              >
+                Pair New Phone
+              </Button>
+              <Button
+                size="sm"
+                variant={p2pMode === "sync" ? "primary" : "secondary"}
+                disabled={p2pBusy || p2pStatus?.active}
+                onClick={() => setP2pMode("sync")}
+              >
+                Sync Paired Phone
+              </Button>
+            </div>
+            <div className="flex-1 min-w-[200px]">
+              <FieldLabel htmlFor="p2p-host">Optional LAN / VPN IP Override</FieldLabel>
+              <TextInput
+                id="p2p-host"
+                value={p2pHost}
+                disabled={p2pBusy || p2pStatus?.active}
+                onChange={(e) => setP2pHost(e.target.value)}
+                placeholder="Auto-detect (e.g. 192.168.1.50 or 100.64.x.y)"
+              />
+            </div>
+            {!p2pStatus?.active ? (
+              <Button variant="primary" disabled={p2pBusy} onClick={handleStartP2p}>
+                <QrCode size={15} />
+                Generate QR (120s)
+              </Button>
+            ) : (
+              <Button variant="danger" disabled={p2pBusy} onClick={handleStopP2p}>
+                <StopCircle size={15} />
+                Stop Session
+              </Button>
+            )}
+          </div>
+
+          {p2pStatus?.active && p2pStatus.qr_png_data_url && (
+            <div className="flex flex-wrap items-center gap-5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+              <img
+                src={p2pStatus.qr_png_data_url}
+                alt="NullKey LAN P2P pairing QR code"
+                className="h-[196px] w-[196px] rounded-[6px] bg-white p-2 border border-[var(--border-hairline)]"
+              />
+              <div className="space-y-1.5 text-[12px] text-[var(--text-secondary)]">
+                <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                  Scan from NullKey Mobile ({p2pStatus.mode === "pair" ? "New Device Pair" : "Sync"})
+                </div>
+                <div>
+                  Hosts:{" "}
+                  <span className="font-secret text-[var(--text-primary)]">
+                    {p2pStatus.hosts.join(", ")}:{p2pStatus.port}
+                  </span>
+                </div>
+                <div>
+                  Profile:{" "}
+                  <span className="font-secret text-[var(--text-primary)]">
+                    {p2pStatus.profile_id}
+                  </span>
+                </div>
+                <div>
+                  PQ Signing FP (SHA3-256):{" "}
+                  <span className="font-secret text-[var(--text-primary)]">
+                    {p2pStatus.fp_sha3 ? `${p2pStatus.fp_sha3.slice(0, 24)}…` : "—"}
+                  </span>
+                </div>
+                <div>
+                  Expires in:{" "}
+                  <span className="font-secret text-[var(--accent-primary)]">{p2pRemaining}s</span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Firewall, AP Isolation & VPN Troubleshooting Hint Card */}
+          <div className="rounded-[8px] border border-amber-500/25 bg-amber-500/10 p-3 space-y-1.5 text-[12px]">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+              <ShieldWarning size={15} />
+              Windows Firewall, AP Isolation &amp; Security Tips
+            </div>
+            <ul className="list-disc pl-5 space-y-1 text-[var(--text-secondary)]">
+              <li>
+                <strong>Windows Firewall:</strong> If your phone times out, allow NullKey on{" "}
+                <strong>Private</strong> networks only (never Public Wi-Fi).
+              </li>
+              <li>
+                <strong>Router AP Isolation:</strong> Guest Wi-Fi and some routers block
+                device-to-device traffic — disable client isolation or use a phone hotspot.
+              </li>
+              <li>
+                <strong>Private VPN:</strong> WireGuard / Tailscale CGNAT (
+                <code>100.64.0.0/10</code>) IPs are supported. DNS names, loopback, link-local,
+                and public IPs are blocked.
+              </li>
+              <li>
+                <strong>Never share or screenshot this QR:</strong> A pairing QR grants one-time
+                entry to transfer your vault snapshot and <code>pepper.key</code> over the
+                encrypted PQ tunnel.
+              </li>
+            </ul>
+          </div>
+        </div>
 
         {/* Connection Panel */}
         <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-3">

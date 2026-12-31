@@ -19,9 +19,11 @@ pub mod migration;
 pub mod notes;
 pub mod password_utils;
 pub mod passwords;
+pub mod sync_delta;
+pub mod sync_merge;
 pub mod vault;
 
-pub use db::CURRENT_SCHEMA_VERSION;
+pub use db::{CURRENT_SCHEMA_VERSION, MAX_SUPPORTED_SCHEMA_VERSION};
 pub use error::{Result, VaultError};
 
 pub fn core_schema_version() -> u32 {

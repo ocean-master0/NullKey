@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Result, VaultError};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const MAX_SUPPORTED_SCHEMA_VERSION: u32 = 3;
 
 pub const REQUIRED_V2_TABLES: &[&str] = &[
     "passwords",
@@ -66,9 +67,18 @@ impl Database {
         }
 
         let conn = Connection::open(&path)?;
+        conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
+        // Fail closed BEFORE changing journal mode or running any DDL on newer vault schemas
+        // (e.g. a v3 sync-ready DB opened by Desktop v2.3.4).
+        let existing_ver: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if existing_ver > MAX_SUPPORTED_SCHEMA_VERSION {
+            return Err(VaultError::UnsupportedSchemaVersion {
+                found: existing_ver,
+                max_supported: MAX_SUPPORTED_SCHEMA_VERSION,
+            });
+        }
         conn.execute_batch(
-            "PRAGMA busy_timeout = 5000;
-             PRAGMA journal_mode = WAL;
+            "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;",
         )?;
@@ -140,6 +150,12 @@ impl Database {
             Self::ensure_v3_columns_on_conn(&conn)?;
         } else {
             let ver: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if ver > MAX_SUPPORTED_SCHEMA_VERSION {
+                return Err(VaultError::UnsupportedSchemaVersion {
+                    found: ver,
+                    max_supported: MAX_SUPPORTED_SCHEMA_VERSION,
+                });
+            }
             if ver >= 2 {
                 Self::ensure_v3_columns_on_conn(&conn)?;
             }
@@ -289,7 +305,12 @@ impl Database {
         Ok(())
     }
 
-    fn add_col_if_missing(conn: &Connection, table: &str, col: &str, ddl: &str) -> Result<()> {
+    pub(crate) fn add_col_if_missing(
+        conn: &Connection,
+        table: &str,
+        col: &str,
+        ddl: &str,
+    ) -> Result<()> {
         let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
         let existing: HashSet<String> = stmt
             .query_map([], |r| r.get::<_, String>(1))?
@@ -802,6 +823,12 @@ impl Database {
         }
 
         let schema_version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if schema_version > MAX_SUPPORTED_SCHEMA_VERSION {
+            return Err(VaultError::UnsupportedSchemaVersion {
+                found: schema_version,
+                max_supported: MAX_SUPPORTED_SCHEMA_VERSION,
+            });
+        }
         let passwords: i64 = conn.query_row("SELECT COUNT(*) FROM passwords", [], |r| r.get(0))?;
         let notes: i64 = conn.query_row("SELECT COUNT(*) FROM secure_notes", [], |r| r.get(0))?;
         let backup_codes: i64 =

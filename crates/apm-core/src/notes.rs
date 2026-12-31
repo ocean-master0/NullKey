@@ -121,25 +121,54 @@ pub(crate) fn save_note_on_tx(
         encrypt_v3_field_b64(content, vault_dek, CTX_NOTE_CONTENT, AAD_NOTE_CONTENT)?
     };
 
-    let existing: Option<i64> = tx
-        .query_row(
+    let is_v3 = crate::sync_delta::is_v3_conn(tx);
+    let existing: Option<i64> = if is_v3 {
+        tx.query_row(
+            "SELECT id FROM secure_notes WHERE title_blind_idx = ?1 AND deleted_at_hlc IS NULL",
+            [&blind_idx],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else {
+        tx.query_row(
             "SELECT id FROM secure_notes WHERE title_blind_idx = ?1",
             [&blind_idx],
             |r| r.get(0),
         )
-        .optional()?;
+        .optional()?
+    };
 
     let row_id = if let Some(id) = existing {
         if !overwrite {
             return Err(VaultError::DuplicateEntry(title.to_string()));
         }
-        tx.execute(
-            "UPDATE secure_notes
-             SET title = ?1, content = ?2, crypto_version = 3, updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?3",
-            params![enc_title, enc_content, id],
-        )?;
+        if is_v3 {
+            let hlc = crate::sync_delta::fallback_hlc_now();
+            tx.execute(
+                "UPDATE secure_notes
+                 SET title = ?1, content = ?2, crypto_version = 3, updated_at = CURRENT_TIMESTAMP,
+                     base_hlc = updated_hlc, updated_hlc = ?3, sync_rev = sync_rev + 1
+                 WHERE id = ?4",
+                params![enc_title, enc_content, hlc, id],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE secure_notes
+                 SET title = ?1, content = ?2, crypto_version = 3, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?3",
+                params![enc_title, enc_content, id],
+            )?;
+        }
         id
+    } else if is_v3 {
+        let sync_uuid = uuid::Uuid::new_v4().to_string();
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        tx.execute(
+            "INSERT INTO secure_notes (sync_uuid, title, title_blind_idx, content, crypto_version, updated_at, updated_hlc, sync_rev)
+             VALUES (?1, ?2, ?3, ?4, 3, CURRENT_TIMESTAMP, ?5, 1)",
+            params![sync_uuid, enc_title, blind_idx, enc_content, hlc],
+        )?;
+        tx.last_insert_rowid()
     } else {
         tx.execute(
             "INSERT INTO secure_notes (title, title_blind_idx, content, crypto_version, updated_at)
@@ -189,23 +218,44 @@ pub fn update_note_by_id(
     let mut conn = db.lock_conn()?;
     let tx = conn.transaction()?;
 
-    let conflict: Option<i64> = tx
-        .query_row(
+    let is_v3 = crate::sync_delta::is_v3_conn(&tx);
+    let conflict: Option<i64> = if is_v3 {
+        tx.query_row(
+            "SELECT id FROM secure_notes WHERE title_blind_idx = ?1 AND id != ?2 AND deleted_at_hlc IS NULL",
+            params![blind_idx, id],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else {
+        tx.query_row(
             "SELECT id FROM secure_notes WHERE title_blind_idx = ?1 AND id != ?2",
             params![blind_idx, id],
             |r| r.get(0),
         )
-        .optional()?;
+        .optional()?
+    };
     if conflict.is_some() {
         return Err(VaultError::DuplicateEntry(title.to_string()));
     }
 
-    let affected = tx.execute(
-        "UPDATE secure_notes
-         SET title = ?1, title_blind_idx = ?2, content = ?3, crypto_version = 3, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ?4",
-        params![enc_title, blind_idx, enc_content, id],
-    )?;
+    let affected = if is_v3 {
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        tx.execute(
+            "UPDATE secure_notes
+             SET title = ?1, title_blind_idx = ?2, content = ?3, crypto_version = 3,
+                 updated_at = CURRENT_TIMESTAMP,
+                 base_hlc = updated_hlc, updated_hlc = ?4, sync_rev = sync_rev + 1
+             WHERE id = ?5",
+            params![enc_title, blind_idx, enc_content, hlc, id],
+        )?
+    } else {
+        tx.execute(
+            "UPDATE secure_notes
+             SET title = ?1, title_blind_idx = ?2, content = ?3, crypto_version = 3, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?4",
+            params![enc_title, blind_idx, enc_content, id],
+        )?
+    };
     if affected == 0 {
         return Err(VaultError::NotFound(format!("note id={id} not found")));
     }

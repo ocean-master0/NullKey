@@ -47,6 +47,11 @@ pub enum VaultError {
     #[error("migration error: {0}")]
     Migration(String),
 
+    #[error(
+        "vault schema v{found} is newer than this version of NullKey supports (max v{max_supported}); please upgrade NullKey Desktop before opening this vault"
+    )]
+    UnsupportedSchemaVersion { found: u32, max_supported: u32 },
+
     #[error("configuration error: {0}")]
     Config(String),
 }

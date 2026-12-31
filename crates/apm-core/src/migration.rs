@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::config::AppConfig;
-use crate::db::Database;
+use crate::db::{Database, MAX_SUPPORTED_SCHEMA_VERSION};
 use crate::error::{Result, VaultError};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -97,6 +97,12 @@ pub fn migrate_v1_database_if_needed(
     pepper: &[u8],
 ) -> Result<MigrationReport> {
     let schema_ver = db.schema_version()?;
+    if schema_ver > MAX_SUPPORTED_SCHEMA_VERSION {
+        return Err(VaultError::UnsupportedSchemaVersion {
+            found: schema_ver,
+            max_supported: MAX_SUPPORTED_SCHEMA_VERSION,
+        });
+    }
     if schema_ver >= 2 && db.get_vault_keys()?.is_some() {
         return Err(VaultError::Migration(
             "database is already migrated to schema v2".into(),

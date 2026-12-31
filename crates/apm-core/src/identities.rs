@@ -430,26 +430,64 @@ pub fn save_identity(
         &identity_aad("payload_json", &row_id),
     )?;
 
+    let is_v3 = crate::sync_delta::is_v3_conn(&tx);
     if is_update {
-        let affected = tx.execute(
-            "UPDATE vault_identities
-             SET kind = ?1, enc_title = ?2, title_blind_idx = ?3, enc_subtitle = ?4,
-                 enc_payload_json = ?5, crypto_version = 3, updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?6",
-            params![
-                kind.as_str(),
-                enc_title,
-                blind_idx,
-                enc_subtitle,
-                enc_payload_json,
-                row_id
-            ],
-        )?;
+        let affected = if is_v3 {
+            let hlc = crate::sync_delta::fallback_hlc_now();
+            tx.execute(
+                "UPDATE vault_identities
+                 SET kind = ?1, enc_title = ?2, title_blind_idx = ?3, enc_subtitle = ?4,
+                     enc_payload_json = ?5, crypto_version = 3, updated_at = CURRENT_TIMESTAMP,
+                     base_hlc = updated_hlc, updated_hlc = ?6, sync_rev = sync_rev + 1
+                 WHERE id = ?7",
+                params![
+                    kind.as_str(),
+                    enc_title,
+                    blind_idx,
+                    enc_subtitle,
+                    enc_payload_json,
+                    hlc,
+                    row_id
+                ],
+            )?
+        } else {
+            tx.execute(
+                "UPDATE vault_identities
+                 SET kind = ?1, enc_title = ?2, title_blind_idx = ?3, enc_subtitle = ?4,
+                     enc_payload_json = ?5, crypto_version = 3, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?6",
+                params![
+                    kind.as_str(),
+                    enc_title,
+                    blind_idx,
+                    enc_subtitle,
+                    enc_payload_json,
+                    row_id
+                ],
+            )?
+        };
         if affected == 0 {
             return Err(VaultError::NotFound(format!(
                 "identity id={row_id} not found"
             )));
         }
+    } else if is_v3 {
+        let hlc = crate::sync_delta::fallback_hlc_now();
+        tx.execute(
+            "INSERT INTO vault_identities (
+                id, sync_uuid, kind, enc_title, title_blind_idx, enc_subtitle, enc_payload_json,
+                crypto_version, created_at, updated_at, updated_hlc, sync_rev
+             ) VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?6, 3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?7, 1)",
+            params![
+                row_id,
+                kind.as_str(),
+                enc_title,
+                blind_idx,
+                enc_subtitle,
+                enc_payload_json,
+                hlc
+            ],
+        )?;
     } else {
         tx.execute(
             "INSERT INTO vault_identities (

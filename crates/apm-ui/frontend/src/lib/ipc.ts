@@ -311,6 +311,20 @@ export interface SyncStatusView {
   activity: SyncActivityEntry[];
 }
 
+export interface P2pSyncStatusView {
+  active: boolean;
+  state: string;
+  schema_version: number;
+  mode: string | null;
+  profile_id: string | null;
+  hosts: string[];
+  port: number | null;
+  fp_sha3: string | null;
+  exp_unix: number | null;
+  qr_png_data_url: string | null;
+  last_message: string | null;
+}
+
 export interface LocalModelSpecView {
   id: string;
   display_name: string;

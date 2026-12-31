@@ -12,7 +12,7 @@ use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey, StaticSecret a
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{CryptoError, Result};
-use crate::kdf::hkdf_sha3_256;
+use crate::kdf::{hkdf_sha3_256, sha3_256_digest};
 use crate::memlock::os_rng;
 
 pub const MLKEM1024_PK_LEN: usize = 1568;
@@ -453,4 +453,187 @@ pub fn tls_x25519mlkem768_server_accept(
     secret[..32].copy_from_slice(ss_pq.as_slice());
     secret[32..].copy_from_slice(ss_cl.as_bytes());
     Ok((server_share, secret))
+}
+
+// ==================== Ephemeral LAN P2P Hybrid KEM & Canonical Fingerprint (`v2`) ====================
+
+/// Write a length-prefixed slice (`u32_be(len) || data`) to avoid delimiter ambiguity.
+pub fn push_length_prefixed(buf: &mut Vec<u8>, data: &[u8]) {
+    buf.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    buf.extend_from_slice(data);
+}
+
+/// Canonical length-prefixed `SHA3-256` fingerprint of the vault's dual signing public keys.
+///
+/// Format: lowercase hex of `SHA3-256(LP(mldsa65_vk) || LP(ed25519_vk))`.
+pub fn signing_fingerprint_v2(mldsa65_vk: &[u8], ed25519_vk: &[u8]) -> String {
+    let mut buf = Vec::with_capacity(8 + mldsa65_vk.len() + ed25519_vk.len());
+    push_length_prefixed(&mut buf, mldsa65_vk);
+    push_length_prefixed(&mut buf, ed25519_vk);
+    hex::encode(sha3_256_digest(&buf))
+}
+
+/// Per-session ephemeral server state for `nk-lan-p2p v2` (`ML-KEM-1024 + X25519` forward secrecy).
+pub struct EphemeralHybridKemServerState {
+    mlkem_dk: DecapsulationKey<MlKem1024>,
+    x25519_sk: EphemeralSecret,
+    pub mlkem1024_ek: Vec<u8>,
+    pub x25519_pk: [u8; X25519_KEY_LEN],
+}
+
+/// Generate fresh ephemeral `ML-KEM-1024 + X25519` server keys (never reuse static vault keys!).
+pub fn ephemeral_hybrid_kem_generate() -> EphemeralHybridKemServerState {
+    use ml_kem::kem::Kem;
+    let (mlkem_dk, mlkem_ek) = MlKem1024::generate_keypair();
+    let x25519_sk = EphemeralSecret::random();
+    let x25519_pk = X25519PublicKey::from(&x25519_sk).to_bytes();
+    EphemeralHybridKemServerState {
+        mlkem_dk,
+        x25519_sk,
+        mlkem1024_ek: mlkem_ek.to_bytes().as_slice().to_vec(),
+        x25519_pk,
+    }
+}
+
+impl EphemeralHybridKemServerState {
+    /// Decapsulate client `ML-KEM-1024` ciphertext and complete ephemeral `X25519` DH (`was_contributory()`).
+    /// Returns `(ss_mlkem1024, ss_x25519)` in zeroized buffers.
+    pub fn finish(
+        self,
+        mlkem1024_ct: &[u8],
+        peer_eph_x25519_pk: &[u8; X25519_KEY_LEN],
+    ) -> Result<(Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>)> {
+        if mlkem1024_ct.len() != MLKEM1024_CT_LEN {
+            return Err(CryptoError::InvalidFormat(format!(
+                "expected {} byte ML-KEM-1024 ciphertext, got {}",
+                MLKEM1024_CT_LEN,
+                mlkem1024_ct.len()
+            )));
+        }
+        let ct_arr = Ciphertext::<MlKem1024>::try_from(mlkem1024_ct)
+            .map_err(|_| CryptoError::InvalidFormat("invalid ml-kem ciphertext".into()))?;
+        let ss_pq_raw = self.mlkem_dk.decapsulate(&ct_arr);
+        let mut ss_pq = Zeroizing::new([0u8; 32]);
+        ss_pq.copy_from_slice(ss_pq_raw.as_slice());
+
+        let ss_cl_raw = self
+            .x25519_sk
+            .diffie_hellman(&X25519PublicKey::from(*peer_eph_x25519_pk));
+        if !ss_cl_raw.was_contributory() {
+            return Err(CryptoError::InvalidKey(
+                "non-contributory client X25519 ephemeral key".into(),
+            ));
+        }
+        let mut ss_cl = Zeroizing::new([0u8; 32]);
+        ss_cl.copy_from_slice(ss_cl_raw.as_bytes());
+        Ok((ss_pq, ss_cl))
+    }
+}
+
+/// Per-session ephemeral client state for `nk-lan-p2p v2` (`ML-KEM-1024 + X25519` forward secrecy).
+pub struct EphemeralHybridKemClientState {
+    x25519_sk: EphemeralSecret,
+    pub x25519_pk: [u8; X25519_KEY_LEN],
+}
+
+/// Generate a fresh ephemeral `X25519` client share for `nk-lan-p2p v2` `ClientHello`.
+pub fn ephemeral_hybrid_kem_client_start() -> EphemeralHybridKemClientState {
+    let x25519_sk = EphemeralSecret::random();
+    let x25519_pk = X25519PublicKey::from(&x25519_sk).to_bytes();
+    EphemeralHybridKemClientState {
+        x25519_sk,
+        x25519_pk,
+    }
+}
+
+impl EphemeralHybridKemClientState {
+    /// Complete client-side ephemeral `ML-KEM-1024 + X25519` encapsulation (`was_contributory()`).
+    pub fn finish(
+        self,
+        server_mlkem1024_ek: &[u8],
+        server_eph_x25519_pk: &[u8; X25519_KEY_LEN],
+    ) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>)> {
+        ephemeral_hybrid_kem_client_finish(
+            self.x25519_sk,
+            server_mlkem1024_ek,
+            server_eph_x25519_pk,
+        )
+    }
+}
+
+/// Client-side ephemeral encapsulation for `nk-lan-p2p v2`.
+pub fn ephemeral_hybrid_kem_client_finish(
+    client_x25519_sk: EphemeralSecret,
+    server_mlkem1024_ek: &[u8],
+    server_eph_x25519_pk: &[u8; X25519_KEY_LEN],
+) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>)> {
+    if server_mlkem1024_ek.len() != MLKEM1024_PK_LEN {
+        return Err(CryptoError::InvalidKey(format!(
+            "expected {} byte ML-KEM-1024 public key, got {}",
+            MLKEM1024_PK_LEN,
+            server_mlkem1024_ek.len()
+        )));
+    }
+    let ek_arr = Key::<EncapsulationKey<MlKem1024>>::try_from(server_mlkem1024_ek)
+        .map_err(|_| CryptoError::InvalidKey("invalid ml-kem public key".into()))?;
+    let ek = EncapsulationKey::<MlKem1024>::new(&ek_arr).map_err(|_| {
+        CryptoError::InvalidKey("ml-kem encapsulation key validation failed".into())
+    })?;
+    let (mlkem_ct, ss_pq_raw) = ek.encapsulate();
+    let mut ss_pq = Zeroizing::new([0u8; 32]);
+    ss_pq.copy_from_slice(ss_pq_raw.as_slice());
+
+    let ss_cl_raw = client_x25519_sk.diffie_hellman(&X25519PublicKey::from(*server_eph_x25519_pk));
+    if !ss_cl_raw.was_contributory() {
+        return Err(CryptoError::InvalidKey(
+            "non-contributory server X25519 ephemeral key".into(),
+        ));
+    }
+    let mut ss_cl = Zeroizing::new([0u8; 32]);
+    ss_cl.copy_from_slice(ss_cl_raw.as_bytes());
+    Ok((mlkem_ct.as_slice().to_vec(), ss_pq, ss_cl))
+}
+
+#[cfg(test)]
+mod ephemeral_v2_tests {
+    use super::*;
+
+    #[test]
+    fn ephemeral_hybrid_kem_roundtrip_and_non_contributory_reject() {
+        let srv = ephemeral_hybrid_kem_generate();
+        let cli_sk = EphemeralSecret::random();
+        let cli_pk = X25519PublicKey::from(&cli_sk).to_bytes();
+
+        let (ct, cli_pq, cli_cl) =
+            ephemeral_hybrid_kem_client_finish(cli_sk, &srv.mlkem1024_ek, &srv.x25519_pk).unwrap();
+        let (srv_pq, srv_cl) = srv.finish(&ct, &cli_pk).unwrap();
+        assert_eq!(cli_pq.as_slice(), srv_pq.as_slice());
+        assert_eq!(cli_cl.as_slice(), srv_cl.as_slice());
+
+        // Zero X25519 public key must be rejected as non-contributory.
+        let srv2 = ephemeral_hybrid_kem_generate();
+        assert!(srv2.finish(&ct, &[0u8; 32]).is_err());
+    }
+
+    #[test]
+    fn signing_fingerprint_v2_is_length_prefixed_sha3_hex() {
+        let kp = HybridSigningKeypair::generate();
+        let fp = signing_fingerprint_v2(
+            &kp.verifying_key().mldsa65_vk,
+            &kp.verifying_key().ed25519_vk,
+        );
+        assert_eq!(fp.len(), 64);
+        assert_eq!(
+            fp,
+            signing_fingerprint_v2(
+                &kp.verifying_key().mldsa65_vk,
+                &kp.verifying_key().ed25519_vk
+            )
+        );
+        // Delimiter ambiguity check: ([1,2],[3]) != ([1],[2,3]).
+        assert_ne!(
+            signing_fingerprint_v2(&[1, 2], &[3]),
+            signing_fingerprint_v2(&[1], &[2, 3])
+        );
+    }
 }

@@ -321,3 +321,64 @@ fn v1_migration_handles_blind_index_collisions_unreadable_metadata_and_broken_2f
     let twofa: Option<String> = session.db.get_setting("twofa_secret_key").unwrap();
     assert_eq!(twofa, None);
 }
+
+#[test]
+fn rejects_future_schema_version_without_mutating_db() {
+    let dir = TempDir::new().unwrap();
+    let cfg = test_config(&dir);
+    let db_path = cfg.paths.db_path();
+
+    // Create a minimal future-version (v4) vault database (v3 sync schema is now supported).
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE passwords (id INTEGER PRIMARY KEY);
+             CREATE TABLE secure_notes (id INTEGER PRIMARY KEY);
+             CREATE TABLE backup_codes (id INTEGER PRIMARY KEY);
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+             CREATE TABLE master_auth (id INTEGER PRIMARY KEY, password_hash BLOB, salt BLOB);
+             INSERT INTO master_auth (id, password_hash, salt) VALUES (1, X'01', X'02');
+             PRAGMA user_version = 4;",
+        )
+        .unwrap();
+    }
+
+    assert!(matches!(
+        Database::open(&db_path),
+        Err(VaultError::UnsupportedSchemaVersion {
+            found: 4,
+            max_supported: 3,
+        })
+    ));
+    assert!(matches!(
+        Database::validate_vault_backup(&db_path),
+        Err(VaultError::UnsupportedSchemaVersion {
+            found: 4,
+            max_supported: 3,
+        })
+    ));
+    assert!(matches!(
+        VaultSession::unlock(&cfg, "any-password"),
+        Err(VaultError::UnsupportedSchemaVersion {
+            found: 4,
+            max_supported: 3,
+        })
+    ));
+
+    // Verify user_version, columns, and WAL sidecar were NOT mutated.
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let ver: u32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ver, 4);
+    let cols: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('passwords')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cols, 1);
+    let wal_path = std::path::PathBuf::from(format!("{}-wal", db_path.display()));
+    assert!(!wal_path.exists());
+}

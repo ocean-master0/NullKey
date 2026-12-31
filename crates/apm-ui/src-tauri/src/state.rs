@@ -193,6 +193,8 @@ pub struct AppState {
     pub safe_cancel_flags: HashMap<String, (String, Arc<AtomicBool>)>,
     /// Safes currently executing a manifest-mutating write (prevents concurrent manifest races without blocking reads).
     pub safe_write_busy: HashSet<String>,
+    pub p2p_sync_cancel: Option<Arc<AtomicBool>>,
+    pub p2p_sync_state: Arc<Mutex<crate::commands::sync_p2p::P2pSessionSnapshot>>,
 }
 
 pub type SharedState = Arc<RwLock<AppState>>;
@@ -356,6 +358,10 @@ impl AppState {
             safe_tamper_events: Vec::new(),
             safe_cancel_flags: HashMap::new(),
             safe_write_busy: HashSet::new(),
+            p2p_sync_cancel: None,
+            p2p_sync_state: Arc::new(Mutex::new(
+                crate::commands::sync_p2p::P2pSessionSnapshot::idle(),
+            )),
         }
     }
 
@@ -725,6 +731,12 @@ impl AppState {
         }
         self.safe_cancel_flags.clear();
         self.safe_write_busy.clear();
+        if let Some(flag) = self.p2p_sync_cancel.take() {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }
+        if let Ok(mut snap) = self.p2p_sync_state.lock() {
+            *snap = crate::commands::sync_p2p::P2pSessionSnapshot::idle();
+        }
         self.session = None;
         self.pending_totp = None;
         self.twofa.clear_secret();

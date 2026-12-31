@@ -44,6 +44,9 @@ pub enum ServiceError {
     #[error("Google Drive sync error: {0}")]
     GoogleDrive(String),
 
+    #[error("LAN P2P sync error: {0}")]
+    SyncP2p(String),
+
     #[error("SSH agent error: {0}")]
     SshAgent(String),
 

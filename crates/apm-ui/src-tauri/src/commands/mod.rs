@@ -22,5 +22,6 @@ pub mod recovery;
 pub mod settings;
 pub mod share;
 pub mod sync;
+pub mod sync_p2p;
 pub mod twofa;
 pub mod updater;

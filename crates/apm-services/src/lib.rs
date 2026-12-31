@@ -21,6 +21,7 @@ pub mod sharing;
 pub mod shredder;
 pub mod site_totp;
 pub mod ssh_agent;
+pub mod sync_p2p;
 pub mod twofa;
 
 pub use error::{Result, ServiceError};
