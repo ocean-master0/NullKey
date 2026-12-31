@@ -106,17 +106,23 @@ jobs:
           "$SDKMANAGER" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "ndk;28.2.13676358"
           "$SDKMANAGER" "platforms;android-37.1" || "$SDKMANAGER" "platforms;android-37" || true
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Vendor Rust crates & build arm64-v8a strictly --offline
         env:
           RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src"
         run: |
-          mkdir -p .cargo-fdroid
-          cargo vendor --locked vendor-rust > .cargo-fdroid/config.toml
-          CARGO_HOME="$GITHUB_WORKSPACE/.cargo-fdroid-home" \
-            cargo --config .cargo-fdroid/config.toml ndk --platform 29 -t arm64-v8a \
+          FDROID_CARGO_HOME="$GITHUB_WORKSPACE/.cargo-fdroid-home"
+          mkdir -p "$FDROID_CARGO_HOME"
+          cargo vendor --locked vendor-rust > "$FDROID_CARGO_HOME/vendor-raw.toml"
+          sed -n '/^\[/,$p' "$FDROID_CARGO_HOME/vendor-raw.toml" > "$FDROID_CARGO_HOME/config.toml"
+          echo "=== Offline cargo config ==="
+          cat "$FDROID_CARGO_HOME/config.toml"
+          CARGO_HOME="$FDROID_CARGO_HOME" \
+            cargo ndk --platform 29 -t arm64-v8a \
             build --offline --locked --profile mobile-release -p apm-mobile-ffi
-          cargo run --config .cargo-fdroid/config.toml --offline --locked \
+          CARGO_HOME="$FDROID_CARGO_HOME" \
+            cargo run --offline --locked \
             -p apm-mobile-ffi --features bindgen --bin uniffi-bindgen -- \
             generate --library target/aarch64-linux-android/mobile-release/libapm_mobile_ffi.so \
             --language kotlin \
@@ -126,6 +132,7 @@ jobs:
           "$LLVM_BIN/llvm-strip" --strip-unneeded \
             -o Mobile_app/android/app/src/main/jniLibs/arm64-v8a/libapm_mobile_ffi.so \
             target/aarch64-linux-android/mobile-release/libapm_mobile_ffi.so
+          rm -rf "$FDROID_CARGO_HOME" vendor-rust
 
       - uses: actions/setup-java@v4
         with:
@@ -140,7 +147,6 @@ jobs:
         run: |
           gradle -p Mobile_app/android assembleFdroidRelease
           gradle -p Mobile_app/android --offline --rerun-tasks assembleFdroidRelease
-          rm -rf vendor-rust .cargo-fdroid
 
   android-ndk-and-apk:
     name: NDK r28 Build, 16 KB ELF Gate & APKs
@@ -181,6 +187,7 @@ jobs:
           "$SDKMANAGER" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "ndk;28.2.13676358"
           "$SDKMANAGER" "platforms;android-37.1" || "$SDKMANAGER" "platforms;android-37" || true
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Cross-compile libapm_mobile_ffi.so (mobile-release, unstripped)
         env:
@@ -227,7 +234,7 @@ jobs:
               exit 1
             fi
             echo "=== Verify JNI TLS verifier export ($abi) ==="
-            "$LLVM_BIN/nm" -D --defined-only "$SO" | grep "Java_com_nullkey_vault_NullKeyApp_initRustlsVerifier"
+            "$LLVM_BIN/llvm-nm" -D --defined-only "$SO" | grep "Java_com_nullkey_vault_NullKeyApp_initRustlsVerifier"
           done
 
           echo "=== Assert zero libc++_shared.so ==="
@@ -343,6 +350,7 @@ jobs:
           "$SDKMANAGER" "platform-tools" "build-tools;36.0.0" "platforms;android-36" "ndk;28.2.13676358"
           "$SDKMANAGER" "platforms;android-37.1" || "$SDKMANAGER" "platforms;android-37" || true
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Cross-compile libapm_mobile_ffi.so & strip for release
         env:
