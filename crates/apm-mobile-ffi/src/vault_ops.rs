@@ -17,7 +17,7 @@ use apm_core::cards::{
 use apm_core::config::AppConfig;
 use apm_core::custom_fields::{
     CustomFieldInput, CustomFieldType, ParentKind, list_custom_fields, replace_custom_fields,
-    upsert_custom_fields_v3_sync,
+    upsert_custom_fields_v3_sync_db,
 };
 use apm_core::hardware_unlock::{
     HardwareKeyProvider, HardwareSlotKind, enroll_hardware_slot_with_id, generate_slot_id,
@@ -502,15 +502,15 @@ pub fn reveal_identity(
             })?,
         );
     Ok(IdentityDetailBytes {
-        id: i.id,
+        id: i.id.clone(),
         sync_uuid,
         kind: i.kind.as_str().to_string(),
-        title: i.title,
-        subtitle: i.subtitle,
+        title: i.title.clone(),
+        subtitle: i.subtitle.clone(),
         payload_json_utf8: payload_json.to_vec(),
         wifi_qr_utf8: wifi_qr,
         is_favorite: fav,
-        updated_at: i.updated_at,
+        updated_at: i.updated_at.clone(),
     })
 }
 
@@ -754,10 +754,8 @@ pub fn save_custom_fields_for(
                 (matched_id, field)
             })
             .collect();
-        let mut conn = session.db.lock_conn()?;
-        let tx = conn.transaction()?;
-        upsert_custom_fields_v3_sync(
-            &tx,
+        upsert_custom_fields_v3_sync_db(
+            &session.db,
             session.dek(),
             pk,
             parent_id,
@@ -765,7 +763,6 @@ pub fn save_custom_fields_for(
             &pairs,
             &hlc,
         )?;
-        tx.commit()?;
     } else {
         replace_custom_fields(&session.db, session.dek(), pk, parent_id, &converted)?;
     }

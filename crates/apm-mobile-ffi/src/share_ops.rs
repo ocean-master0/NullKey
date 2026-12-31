@@ -18,7 +18,7 @@ use apm_services::net_guard::OutboundNetGuard;
 use apm_services::sync_p2p::validate_lan_host_ip;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

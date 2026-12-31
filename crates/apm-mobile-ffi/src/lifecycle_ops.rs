@@ -112,7 +112,9 @@ fn save_profiles(app_root: &Path, list: &[ProfileMeta]) -> Result<(), MobileErro
         msg: format!("failed writing profiles manifest: {e}"),
     })?;
     let _ = restrict_file_to_owner(&tmp);
-    replace_file_safely(&tmp, &target)?;
+    replace_file_safely(&tmp, &target).map_err(|e| MobileError::Internal {
+        msg: format!("failed committing profiles manifest: {e}"),
+    })?;
     Ok(())
 }
 
@@ -369,7 +371,12 @@ pub fn rotate_password(
             ),
         );
     } else {
-        session.rotate_master_password(cfg, &cur_pw, &new_pw)?;
+        session.rotate_master_password(
+            &cur_pw,
+            &new_pw,
+            cfg.security.password_min_length,
+            cfg.security.password_min_strength,
+        )?;
         pwd_wrap_epoch = bump_pwd_wrap_epoch(&session.db)?;
         let epochs = get_vault_key_epochs(&session.db)?;
         dek_epoch = epochs.dek_epoch;
@@ -634,7 +641,7 @@ pub fn shamir_unlock_optional_reset(
         db,
         keys,
         cfg,
-        opt_pw.as_deref(),
+        opt_pw.as_ref().map(|z| z.as_str()),
     )?;
     let _ = append_sealed_audit_event(
         &session.db,
@@ -721,7 +728,9 @@ pub fn export_pepper_file(
         msg: format!("failed writing pepper.key export: {e}"),
     })?;
     let _ = restrict_file_to_owner(&tmp);
-    replace_file_safely(&tmp, &dest)?;
+    replace_file_safely(&tmp, &dest).map_err(|e| MobileError::Internal {
+        msg: format!("failed committing pepper.key export: {e}"),
+    })?;
     let _ = append_sealed_audit_event(
         &session.db,
         session.dek(),

@@ -7,6 +7,8 @@
 
 /// Idempotently install the `ring` crypto provider for `rustls`.
 pub fn ensure_rustls_ring_provider() {
+    // Retain pure-Rust/C-minimal `ring` provider so F-Droid & NDK r28 builds avoid `aws-lc-sys` CMake/NASM.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 

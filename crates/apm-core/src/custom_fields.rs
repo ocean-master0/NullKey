@@ -174,6 +174,31 @@ pub fn replace_custom_fields(
     Ok(())
 }
 
+/// Convenience wrapper opening a transaction for [`upsert_custom_fields_v3_sync`].
+pub fn upsert_custom_fields_v3_sync_db(
+    db: &Database,
+    vault_dek: &[u8; 32],
+    parent_kind: ParentKind,
+    parent_id: &str,
+    parent_sync_uuid: &str,
+    fields: &[(Option<String>, CustomFieldInput)],
+    hlc_now: &str,
+) -> Result<Vec<String>> {
+    let mut conn = db.lock_conn()?;
+    let tx = conn.transaction()?;
+    let out = upsert_custom_fields_v3_sync(
+        &tx,
+        vault_dek,
+        parent_kind,
+        parent_id,
+        parent_sync_uuid,
+        fields,
+        hlc_now,
+    )?;
+    tx.commit()?;
+    Ok(out)
+}
+
 /// Stable `v3` sync-aware custom-field upsert: preserves existing row IDs/`sync_uuid`s,
 /// writes AAD v4 (`crypto_version = 4`), and soft-tombstones removed rows instead of `DELETE`.
 pub fn upsert_custom_fields_v3_sync(
