@@ -2866,7 +2866,7 @@ mod tests {
             SourceDeleteMode::MultiPassShred,
             &[],
             Some(mirror_dir.path()),
-            true,
+            false,
             "op-1",
             &cancel,
             |_| {},
