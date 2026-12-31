@@ -184,7 +184,7 @@ pub fn rewrite_note_offline(
     let lines: Vec<String> = text
         .replace("\r\n", "\n")
         .lines()
-        .map(|l| l.trim().split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|l| !l.is_empty())
         .collect();
     let mode = style.trim().to_ascii_lowercase();
