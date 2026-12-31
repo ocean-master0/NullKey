@@ -1242,7 +1242,7 @@ pub fn apply_delta_bundle(
                             merged_used,
                             r.used_at,
                             r.updated_at,
-                            r.updated_hlc.max(loc_upd),
+                            r.updated_hlc.clone().max(loc_upd),
                             r.deleted_at_hlc,
                             r.base_hlc,
                             r.sync_rev,

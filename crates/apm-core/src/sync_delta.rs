@@ -359,7 +359,7 @@ pub fn merge_qsafe_anchor(db: &Database, remote: &QsafeAnchorRow) -> Result<Anch
         )
         .optional()?;
     match existing {
-        Some((seq, hash)) if (seq as u64) > remote.manifest_seq => {
+        Some((seq, _hash)) if (seq as u64) > remote.manifest_seq => {
             Ok(AnchorMergeOutcome::KeptLocal)
         }
         Some((seq, hash))

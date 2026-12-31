@@ -20,6 +20,7 @@ use crate::error::{Result, VaultError};
 
 const HW_DOMAIN_WINDOWS_HELLO: &[u8] = b"nullkey/hw/hello/v1";
 const HW_DOMAIN_FIDO2_HMAC: &[u8] = b"nullkey/hw/fido2/v1";
+const HW_DOMAIN_ANDROID_BIOMETRIC: &[u8] = b"nullkey/hw/android-bio/v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -53,6 +54,7 @@ impl HardwareSlotKind {
         match self {
             Self::WindowsHello => HW_DOMAIN_WINDOWS_HELLO,
             Self::Fido2HmacSecret => HW_DOMAIN_FIDO2_HMAC,
+            Self::AndroidBiometric => HW_DOMAIN_ANDROID_BIOMETRIC,
         }
     }
 }

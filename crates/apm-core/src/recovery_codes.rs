@@ -81,7 +81,7 @@ fn generate_one_code() -> Result<Zeroizing<String>> {
 
 fn derive_code_mac(vault_dek: &[u8; 32], batch_id: &str, norm_code: &str) -> Result<[u8; 32]> {
     let key = hkdf_sha3_256(vault_dek, Some(batch_id.as_bytes()), HKDF_RECOVERY_INFO)?;
-    hmac_sha3_256(key.as_ref(), norm_code.as_bytes())
+    Ok(hmac_sha3_256(key.as_ref(), norm_code.as_bytes())?)
 }
 
 /// Generate a fresh batch of single-use recovery codes, bumping `login_2fa_state.recovery_batch_epoch`
