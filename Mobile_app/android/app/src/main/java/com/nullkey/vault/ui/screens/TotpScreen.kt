@@ -259,8 +259,8 @@ fun TotpScreen(
                                 bytes.fill(0)
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                    ) {
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) {
                         Text("Save")
                     }
                 }

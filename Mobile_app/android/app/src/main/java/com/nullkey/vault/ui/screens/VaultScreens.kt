@@ -2,6 +2,7 @@ package com.nullkey.vault.ui.screens
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -125,154 +126,158 @@ fun VaultHomeScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "NullKey",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (strictOffline) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Text(
-                        text = if (strictOffline) "Offline" else "Online OK",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-                IconButton(onClick = onOpenTrash) {
-                    Icon(Icons.Rounded.RestoreFromTrash, contentDescription = "Trash & Conflicts")
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            placeholder = { Text("Search vault...") },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            listOf(
-                "all" to "All",
-                "password" to "Logins",
-                "card" to "Cards",
-                "note" to "Notes",
-                "identity" to "IDs / Wi-Fi",
-                "backup" to "Backup Codes",
-            ).forEach { (key, label) ->
-                FilterChip(
-                    selected = selectedCategory == key,
-                    onClick = { selectedCategory = key },
-                    label = { Text("$label (${counts[key] ?: 0})") },
-                )
-            }
-        }
-
-        if (errorMsg != null) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (allItems.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Your vault is empty", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("1. Add your first login or scan a TOTP QR code.", style = MaterialTheme.typography.bodyMedium)
-                    Text("2. Create a Shamir Recovery Kit or export `pepper.key`.", style = MaterialTheme.typography.bodyMedium)
-                    Text("3. Enable Chrome 135+ Autofill (arrives in M3).", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(onClick = { onOpenCreate("password") }) {
-                        Text("Add First Login")
+                Text(
+                    text = "NullKey",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (strictOffline) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = if (strictOffline) "Offline" else "Online OK",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                    IconButton(onClick = onOpenTrash) {
+                        Icon(Icons.Rounded.RestoreFromTrash, contentDescription = "Trash & Conflicts")
                     }
                 }
             }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f),
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                placeholder = { Text("Search vault...") },
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(filtered, key = { "${it.category}:${it.rowId}" }) { item ->
-                    Surface(
-                        onClick = { onOpenDetail(item) },
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                listOf(
+                    "all" to "All",
+                    "password" to "Logins",
+                    "card" to "Cards",
+                    "note" to "Notes",
+                    "identity" to "IDs / Wi-Fi",
+                    "backup" to "Backup Codes",
+                ).forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedCategory == key,
+                        onClick = { selectedCategory = key },
+                        label = { Text("$label (${counts[key] ?: 0})") },
+                    )
+                }
+            }
+
+            if (errorMsg != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (allItems.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Your vault is empty", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text("1. Add your first login or scan a TOTP QR code.", style = MaterialTheme.typography.bodyMedium)
+                        Text("2. Create a Shamir Recovery Kit or back up pepper.key.", style = MaterialTheme.typography.bodyMedium)
+                        Text("3. Enable Chrome 135+ Autofill in Settings.", style = MaterialTheme.typography.bodyMedium)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Button(
+                            onClick = { onOpenCreate("password") },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.height(48.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = buildString {
-                                        append(item.subtitle)
-                                        if (item.hasTotp) append(" · 2FA")
-                                        if (item.quarantined) append(" · Needs repair")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (item.quarantined) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
-                            if (item.isFavorite) {
-                                Icon(
-                                    Icons.Rounded.Star,
-                                    contentDescription = "Favorite",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
+                            Text("Add First Login")
                         }
                     }
                 }
-                item { Spacer(modifier = Modifier.height(104.dp)) }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    items(filtered, key = { "${it.category}:${it.rowId}" }) { item ->
+                        Surface(
+                            onClick = { onOpenDetail(item) },
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(item.subtitle)
+                                            if (item.hasTotp) append(" · 2FA")
+                                            if (item.quarantined) append(" · Needs repair")
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (item.quarantined) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                                if (item.isFavorite) {
+                                    Icon(
+                                        Icons.Rounded.Star,
+                                        contentDescription = "Favorite",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item { Spacer(modifier = Modifier.height(172.dp)) }
+                }
             }
         }
 
-        Row(
+        // Always pinned bottom-right cleanly above the FloatingPillBottomBar (~96dp total height).
+        FloatingActionButton(
+            onClick = { showCreatePicker = true },
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 88.dp),
-            horizontalArrangement = Arrangement.End,
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 108.dp),
         ) {
-            FloatingActionButton(
-                onClick = { showCreatePicker = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add Vault Item")
-            }
+            Icon(Icons.Rounded.Add, contentDescription = "Add Vault Item")
         }
     }
 
@@ -294,12 +299,14 @@ fun VaultHomeScreen(
                             showCreatePicker = false
                             onOpenCreate(cat)
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) { Text(label) }
                 }
                 OutlinedButton(
                     onClick = { showCreatePicker = false },
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) { Text("Cancel") }
             }
         }
@@ -577,8 +584,12 @@ fun CreateEditItemScreen(
                 if (strength != null) {
                     Text("Strength: ${strength.score}/100 (${strength.label}) · ${strength.crackTime}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showGenerator = true }) { Text("Generate Custom") }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { showGenerator = true },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text("Generate Custom") }
                     OutlinedButton(
                         onClick = {
                             if (secret.isEmpty()) return@OutlinedButton
@@ -598,6 +609,8 @@ fun CreateEditItemScreen(
                                 )
                             }
                         },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
                     ) { Text("Check Leak") }
                 }
                 breachNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
@@ -695,7 +708,8 @@ fun CreateEditItemScreen(
                     extraBytes.fill(0)
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
         ) {
             Text("Save Encrypted")
         }

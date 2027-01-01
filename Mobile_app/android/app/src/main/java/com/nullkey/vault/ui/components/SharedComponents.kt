@@ -113,6 +113,71 @@ import com.nullkey.vault.ui.theme.StatusCoral
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+val NkButtonHeight: Dp = 48.dp
+val NkButtonHeightCompact: Dp = 40.dp
+val NkButtonShape = RoundedCornerShape(16.dp)
+
+/**
+ * Strips UniFFI's generated `msg=` prefix so errors read cleanly in snackbars & dialogs.
+ */
+fun Throwable.cleanUserMessage(fallback: String = "Something went wrong."): String {
+    val raw = message?.trim().orEmpty()
+    if (raw.isEmpty()) return fallback
+    return raw.removePrefix("msg=").trim().ifEmpty { fallback }
+}
+
+/**
+ * Uniform primary CTA button (`48.dp`, `16.dp` radius, single-line ellipsis).
+ */
+@Composable
+fun NkPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    compact: Boolean = false,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = NkButtonShape,
+        modifier = modifier.height(if (compact) NkButtonHeightCompact else NkButtonHeight),
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * Uniform outlined secondary button (`48.dp`, `16.dp` radius, single-line ellipsis).
+ */
+@Composable
+fun NkOutlinedButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    compact: Boolean = false,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = NkButtonShape,
+        modifier = modifier.height(if (compact) NkButtonHeightCompact else NkButtonHeight),
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 enum class MainTab(val label: String, val icon: ImageVector) {
     VAULT("Vault", Icons.Rounded.Lock),
     TOTP("TOTP", Icons.Rounded.Key),
@@ -729,10 +794,14 @@ fun PasswordGeneratorSheet(
             hintMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { regenerate() }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = { regenerate() },
+                    shape = NkButtonShape,
+                    modifier = Modifier.weight(1f).height(NkButtonHeight),
+                ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("New")
+                    Text("New", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     onClick = {
@@ -741,8 +810,9 @@ fun PasswordGeneratorSheet(
                         onUsePassword(copy)
                     },
                     enabled = generated.isNotEmpty(),
-                    modifier = Modifier.weight(1f),
-                ) { Text("Use Password") }
+                    shape = NkButtonShape,
+                    modifier = Modifier.weight(1f).height(NkButtonHeight),
+                ) { Text("Use Password", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             TextButton(
                 onClick = {
@@ -821,6 +891,12 @@ fun SensitiveActionAuthSheet(
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     guard.close()
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                        errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        err = errString.toString()
+                    }
                 }
 
                 override fun onAuthenticationFailed() {
@@ -851,11 +927,16 @@ fun SensitiveActionAuthSheet(
             if (bioReady) {
                 Button(
                     onClick = { launchBiometric() },
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = NkButtonShape,
+                    modifier = Modifier.fillMaxWidth().height(NkButtonHeight),
                 ) {
-                    Icon(Icons.Rounded.Fingerprint, contentDescription = null)
+                    Icon(Icons.Rounded.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (usedStrongBox) "Verify with Biometrics (StrongBox)" else "Verify with Biometrics")
+                    Text(
+                        if (usedStrongBox) "Verify with Biometrics (StrongBox)" else "Verify with Biometrics",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Text(
                     "Or enter your Master Password:",
@@ -882,16 +963,17 @@ fun SensitiveActionAuthSheet(
             err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
-                Button(
+                NkOutlinedButton(text = "Cancel", onClick = onDismiss, modifier = Modifier.weight(1f))
+                NkPrimaryButton(
+                    text = confirmLabel,
+                    enabled = pw.isNotEmpty(),
                     onClick = {
                         val bytes = pw.encodeToByteArray()
                         pw = ""
                         onAuthenticated(bytes, false)
                     },
-                    enabled = pw.isNotEmpty(),
                     modifier = Modifier.weight(1f),
-                ) { Text(confirmLabel) }
+                )
             }
         }
     }

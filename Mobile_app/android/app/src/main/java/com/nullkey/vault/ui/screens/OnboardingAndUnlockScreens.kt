@@ -173,7 +173,8 @@ fun OnboardingScreen(
                         }
                     },
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
                     if (busy) {
                         CircularProgressIndicator(modifier = Modifier.height(18.dp).width(18.dp))
@@ -186,7 +187,8 @@ fun OnboardingScreen(
 
         OutlinedButton(
             onClick = onOpenQrPair,
-            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
         ) {
             Icon(Icons.Rounded.QrCodeScanner, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -321,7 +323,8 @@ fun UnlockScreen(
                 }
             },
             enabled = !busy && password.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
         ) {
             if (busy) {
                 CircularProgressIndicator(modifier = Modifier.height(18.dp).width(18.dp))
@@ -338,7 +341,8 @@ fun UnlockScreen(
                         errorMsg = "Biometric prompt unavailable on this host."
                         return@OutlinedButton
                     }
-                    val cipher = container.biometricKeystore.prepareUnlockCipher("default")
+                    val profileId = container.biometricKeystore.activeProfileId()
+                    val cipher = container.biometricKeystore.prepareUnlockCipher()
                     if (cipher == null) {
                         errorMsg = "Biometric key invalidated (new fingerprint added). Unlock with password and re-enroll."
                         return@OutlinedButton
@@ -351,8 +355,8 @@ fun UnlockScreen(
                             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                                 guard.close()
                                 val authedCipher = result.cryptoObject?.cipher ?: return
-                                val rawSecret = container.biometricKeystore.finishUnlock(authedCipher) ?: run {
-                                    errorMsg = "Failed decrypting biometric slot."
+                                val rawSecret = container.biometricKeystore.finishUnlock(authedCipher, profileId) ?: run {
+                                    errorMsg = "Failed decrypting biometric slot. Unlock with password and re-enroll."
                                     return
                                 }
                                 scope.launch {
@@ -367,13 +371,23 @@ fun UnlockScreen(
                                             rawSecret.fill(0)
                                         }
                                     }
-                                    res.onSuccess { onUnlocked(it.sessionEpoch) }
-                                        .onFailure { errorMsg = "Biometric unlock rejected." }
+                                    res.onSuccess {
+                                        if (it.requiresTotpStep2) onStep2Required(it.sessionEpoch)
+                                        else onUnlocked(it.sessionEpoch)
+                                    }.onFailure { err ->
+                                        errorMsg = err.message?.removePrefix("msg=") ?: "Biometric unlock rejected."
+                                    }
                                 }
                             }
 
                             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                                 guard.close()
+                                if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                                    errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                                    errorCode != BiometricPrompt.ERROR_CANCELED
+                                ) {
+                                    errorMsg = errString.toString()
+                                }
                             }
 
                             override fun onAuthenticationFailed() {
@@ -389,7 +403,8 @@ fun UnlockScreen(
                         .build()
                     prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
                 },
-                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
                 Icon(Icons.Rounded.Fingerprint, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -399,7 +414,11 @@ fun UnlockScreen(
 
         if (remember { runCatching { container.engine.recoveryHasSlot() }.getOrDefault(false) }) {
             Spacer(modifier = Modifier.height(12.dp))
-            OutlinedButton(onClick = onOpenShamirRecovery, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = onOpenShamirRecovery,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
                 Text("Recover with Shamir Kit")
             }
         }

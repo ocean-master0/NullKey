@@ -139,8 +139,8 @@ fun ShareAdminScreen(
                             reload()
                         }.onFailure { statusMsg = it.message; isError = true }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Save Relay URL") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Save Relay URL") }
             }
         }
 
@@ -212,8 +212,8 @@ fun ShareAdminScreen(
                         }
                     },
                     enabled = !busy && secret.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Create Encrypted Link") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Create Encrypted Link") }
             }
         }
 
@@ -229,16 +229,16 @@ fun ShareAdminScreen(
                                     .onFailure { statusMsg = it.message; isError = true }
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Revoke All") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Revoke All") }
                     OutlinedButton(
                         onClick = {
                             runCatching { container.engine.shareClearHistory(epoch) }
                                 .onSuccess { statusMsg = "Cleared $it ended share(s)."; isError = false; reload() }
                                 .onFailure { statusMsg = it.message; isError = true }
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Clear History") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Clear History") }
                 }
 
                 if (shares.isEmpty()) {
@@ -320,8 +320,8 @@ fun ShareAdminScreen(
                         res.otpCodeUtf8.fill(0)
                         createdShare = null
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Done & Wipe") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Done & Wipe") }
             }
         }
     }
@@ -342,8 +342,8 @@ fun ShareAdminScreen(
                         otpBytes.fill(0)
                         rotatedOtpPair = null
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Done & Wipe") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Done & Wipe") }
             }
         }
     }

@@ -143,8 +143,8 @@ fun UtilitiesScreen(
                 )
                 Button(
                     onClick = { backupLauncher.launch("nullkey_passwords_backup.db") },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Create Local Backup") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Create Local Backup") }
             }
         }
 
@@ -172,8 +172,8 @@ fun UtilitiesScreen(
                         }.onFailure { statusMsg = it.message; isError = true }
                             .also { b.fill(0) }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Format Offline") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Format Offline") }
             }
         }
 
@@ -194,15 +194,15 @@ fun UtilitiesScreen(
                             pwAdvice = container.engine.analyzePasswordOffline(b.copyOf())
                             b.fill(0)
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Analyze") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Analyze") }
                     Button(
                         onClick = {
                             runCatching { auditSummary = container.engine.securityAuditOffline(epoch) }
                                 .onFailure { statusMsg = it.message; isError = true }
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Run Audit") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Run Audit") }
                 }
                 pwAdvice?.let { a ->
                     Text(
@@ -285,8 +285,8 @@ fun UtilitiesScreen(
                                 isError = false
                             }.onFailure { statusMsg = it.message; isError = true }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Verify Manifest Signature") }
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Verify Manifest Signature") }
                 }
             }
         }

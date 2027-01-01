@@ -3,7 +3,9 @@
 //! Crash Viewer, Ed25519 Update Verifier (`verify_release_update`), and signed
 //! `browser_allowlist.json` override (`update_browser_allowlist`).
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use apm_core::audit_log::append_sealed_audit_event;
 use apm_core::auth::VaultSession;
@@ -11,22 +13,34 @@ use apm_core::config::AppConfig;
 use apm_core::crash_report::{clear_crash_reports, list_crash_reports, record_crash_report};
 use apm_core::db::Database;
 use apm_core::fs_security::{replace_file_safely, restrict_file_to_owner};
+use apm_core::local_state::LocalStateDb;
 use apm_core::password_utils::{
     calculate_password_strength, estimate_crack_time, estimate_entropy_bits, generate_password,
     get_strength_label,
 };
+use apm_services::net_guard::OutboundNetGuard;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use reqwest::Client;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::lifecycle_ops::{config_for_profile, ensure_profile_entry};
 use crate::types::{
     CrashReportView, LocalBackupResult, MobileError, OfflineNotePolishView,
-    OfflinePasswordAdviceView, OfflineSecurityAuditView, ProfileSummaryView, UpdateVerifyResult,
+    OfflinePasswordAdviceView, OfflineSecurityAuditView, ProfileSummaryView, RemoteUpdateCheckView,
+    UpdateVerifyResult,
 };
+
+const GITHUB_RELEASES_API: &str =
+    "https://api.github.com/repos/ocean-master0/NullKey/releases?per_page=15";
+const GITHUB_ALLOWED_DL_PREFIX: &str =
+    "https://github.com/ocean-master0/NullKey/releases/download/mobile-v";
+const MAX_UPDATE_APK_BYTES: u64 = 60 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize)]
 struct SignedUpdateManifest {
@@ -384,6 +398,300 @@ pub fn verify_release_update(
         download_url: parsed.download_url,
         update_available: parsed.version_code > current_version_code,
     })
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    assets: Vec<GithubAsset>,
+}
+
+fn parse_mobile_semver(tag: &str) -> Option<(u64, u64, u64)> {
+    let ver = tag.strip_prefix("mobile-v")?;
+    let core = ver.split('-').next()?;
+    let mut parts = core.split('.');
+    let maj = parts.next()?.parse::<u64>().ok()?;
+    let min = parts.next()?.parse::<u64>().ok()?;
+    let pat = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((maj, min, pat))
+}
+
+fn build_updater_http_client() -> Result<Client, MobileError> {
+    Client::builder()
+        .use_rustls_tls()
+        .timeout(Duration::from_secs(30))
+        .user_agent("NullKey-Mobile-Updater/1.1")
+        .build()
+        .map_err(|e| MobileError::Internal {
+            msg: format!("HTTP client init failed: {}", e.without_url()),
+        })
+}
+
+/// Check GitHub releases strictly for `mobile-v*` tags (never `/releases/latest`, which belongs
+/// to Desktop). Respects `Strict Offline Mode`, verifies offline Ed25519 `manifest.json.sig`,
+/// and enforces monotonic `version_code >= current_version_code`.
+pub fn check_github_mobile_update(
+    net_guard: &OutboundNetGuard,
+    local_state: &LocalStateDb,
+    runtime: &tokio::runtime::Runtime,
+    current_version_code: u64,
+    pinned_ed25519_pk_b64: &str,
+) -> Result<RemoteUpdateCheckView, MobileError> {
+    net_guard.check_allowed(local_state, "mobile_updater_check", "api.github.com")?;
+    runtime.block_on(async {
+        let client = build_updater_http_client()?;
+        let resp = client
+            .get(GITHUB_RELEASES_API)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|e| MobileError::Internal {
+                msg: format!("GitHub update check failed: {}", e.without_url()),
+            })?;
+        let status = resp.status();
+        let raw_list = resp.bytes().await.map_err(|e| MobileError::Internal {
+            msg: format!("failed reading GitHub response: {}", e.without_url()),
+        })?;
+        let _ = net_guard.record_completed(
+            local_state,
+            "mobile_updater_check",
+            "api.github.com",
+            0,
+            raw_list.len() as u64,
+        );
+        if !status.is_success() {
+            return Err(MobileError::Internal {
+                msg: format!("GitHub API returned HTTP {status}"),
+            });
+        }
+        let releases: Vec<GithubRelease> =
+            serde_json::from_slice(&raw_list).map_err(|e| MobileError::InvalidInput {
+                msg: format!("malformed GitHub releases JSON: {e}"),
+            })?;
+
+        let best = releases
+            .into_iter()
+            .filter(|r| !r.draft && !r.prerelease)
+            .filter_map(|r| parse_mobile_semver(&r.tag_name).map(|sv| (sv, r)))
+            .max_by_key(|(sv, _)| *sv);
+
+        let Some((_sv, rel)) = best else {
+            return Err(MobileError::NotFound {
+                msg: "no published mobile-v* release found on GitHub".into(),
+            });
+        };
+
+        let manifest_asset = rel
+            .assets
+            .iter()
+            .find(|a| a.name == "manifest.json")
+            .ok_or_else(|| MobileError::NotFound {
+                msg: format!("release {} is missing signed manifest.json", rel.tag_name),
+            })?;
+        let sig_asset = rel
+            .assets
+            .iter()
+            .find(|a| a.name == "manifest.json.sig")
+            .ok_or_else(|| MobileError::NotFound {
+                msg: format!(
+                    "release {} is missing Ed25519 manifest.json.sig",
+                    rel.tag_name
+                ),
+            })?;
+
+        if !manifest_asset
+            .browser_download_url
+            .starts_with(GITHUB_ALLOWED_DL_PREFIX)
+            || !sig_asset
+                .browser_download_url
+                .starts_with(GITHUB_ALLOWED_DL_PREFIX)
+        {
+            return Err(MobileError::AuthFailed {
+                msg: "release asset URL failed NullKey GitHub origin check".into(),
+            });
+        }
+
+        net_guard.check_allowed(local_state, "mobile_updater_manifest", "github.com")?;
+        let m_bytes = client
+            .get(&manifest_asset.browser_download_url)
+            .send()
+            .await
+            .map_err(|e| MobileError::Internal {
+                msg: format!("failed downloading manifest.json: {}", e.without_url()),
+            })?
+            .error_for_status()
+            .map_err(|e| MobileError::Internal {
+                msg: format!("manifest.json HTTP error: {}", e.without_url()),
+            })?
+            .bytes()
+            .await
+            .map_err(|e| MobileError::Internal {
+                msg: format!("manifest.json read error: {}", e.without_url()),
+            })?;
+        let s_bytes = client
+            .get(&sig_asset.browser_download_url)
+            .send()
+            .await
+            .map_err(|e| MobileError::Internal {
+                msg: format!("failed downloading manifest.json.sig: {}", e.without_url()),
+            })?
+            .error_for_status()
+            .map_err(|e| MobileError::Internal {
+                msg: format!("manifest.json.sig HTTP error: {}", e.without_url()),
+            })?
+            .bytes()
+            .await
+            .map_err(|e| MobileError::Internal {
+                msg: format!("manifest.json.sig read error: {}", e.without_url()),
+            })?;
+        let _ = net_guard.record_completed(
+            local_state,
+            "mobile_updater_manifest",
+            "github.com",
+            0,
+            (m_bytes.len() + s_bytes.len()) as u64,
+        );
+
+        if m_bytes.len() > MAX_MANIFEST_BYTES || s_bytes.len() > 256 {
+            return Err(MobileError::InvalidInput {
+                msg: "update manifest exceeds size limits".into(),
+            });
+        }
+        let manifest_str =
+            std::str::from_utf8(&m_bytes).map_err(|_| MobileError::InvalidInput {
+                msg: "manifest.json is not valid UTF-8".into(),
+            })?;
+        let sig_str = std::str::from_utf8(&s_bytes).map_err(|_| MobileError::InvalidInput {
+            msg: "manifest.json.sig is not valid UTF-8".into(),
+        })?;
+        let verified = verify_release_update(
+            manifest_str,
+            sig_str.trim(),
+            pinned_ed25519_pk_b64,
+            current_version_code,
+            current_version_code,
+        )?;
+        if !verified.download_url.starts_with(GITHUB_ALLOWED_DL_PREFIX) {
+            return Err(MobileError::AuthFailed {
+                msg: "manifest download_url failed NullKey GitHub release origin check".into(),
+            });
+        }
+        Ok(RemoteUpdateCheckView {
+            update_available: verified.update_available,
+            version_code: verified.version_code,
+            version_name: verified.version_name,
+            tag_name: rel.tag_name,
+            apk_sha256: verified.apk_sha256,
+            download_url: verified.download_url,
+            release_notes: rel.body.chars().take(1_200).collect(),
+            verified_ed25519: true,
+        })
+    })
+}
+
+/// Download a verified release APK into `dest_path`, enforce 60 MiB cap, and verify SHA-256.
+/// Deletes partial/mismatched file immediately on any error.
+pub fn download_and_verify_update_apk(
+    net_guard: &OutboundNetGuard,
+    local_state: &LocalStateDb,
+    runtime: &tokio::runtime::Runtime,
+    download_url: &str,
+    expected_sha256: &str,
+    dest_path: &str,
+) -> Result<u64, MobileError> {
+    if !download_url.starts_with(GITHUB_ALLOWED_DL_PREFIX) {
+        return Err(MobileError::AuthFailed {
+            msg: "download_url rejected: must originate from NullKey mobile-v* releases".into(),
+        });
+    }
+    let exp = expected_sha256.trim().to_ascii_lowercase();
+    if exp.len() != 64 || !exp.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(MobileError::InvalidInput {
+            msg: "expected_sha256 must be 64 hex characters".into(),
+        });
+    }
+    net_guard.check_allowed(local_state, "mobile_updater_apk", "github.com")?;
+
+    let dest = PathBuf::from(dest_path.trim());
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| MobileError::Internal {
+            msg: format!("failed creating updates dir: {e}"),
+        })?;
+    }
+    let tmp = PathBuf::from(format!("{}.part.{}", dest.display(), Uuid::new_v4()));
+
+    let res = runtime.block_on(async {
+        let client = build_updater_http_client()?;
+        let mut resp = client
+            .get(download_url)
+            .send()
+            .await
+            .map_err(|e| MobileError::Internal {
+                msg: format!("APK download failed: {}", e.without_url()),
+            })?
+            .error_for_status()
+            .map_err(|e| MobileError::Internal {
+                msg: format!("APK download HTTP error: {}", e.without_url()),
+            })?;
+        let mut file = std::fs::File::create(&tmp).map_err(|e| MobileError::Internal {
+            msg: format!("failed creating APK staging file: {e}"),
+        })?;
+        let mut hasher = Sha256::new();
+        let mut total: u64 = 0;
+        while let Some(chunk) = resp.chunk().await.map_err(|e| MobileError::Internal {
+            msg: format!("APK stream error: {}", e.without_url()),
+        })? {
+            total = total.saturating_add(chunk.len() as u64);
+            if total > MAX_UPDATE_APK_BYTES {
+                return Err(MobileError::InvalidInput {
+                    msg: "APK exceeds 60 MiB safety limit".into(),
+                });
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk).map_err(|e| MobileError::Internal {
+                msg: format!("failed writing APK chunk: {e}"),
+            })?;
+        }
+        file.flush().map_err(|e| MobileError::Internal {
+            msg: format!("failed flushing APK: {e}"),
+        })?;
+        let _ =
+            net_guard.record_completed(local_state, "mobile_updater_apk", "github.com", 0, total);
+        let actual_hex = hex::encode(hasher.finalize());
+        if !apm_crypto::kdf::constant_time_eq(actual_hex.as_bytes(), exp.as_bytes()) {
+            return Err(MobileError::AuthFailed {
+                msg: "downloaded APK SHA-256 mismatch — file deleted".into(),
+            });
+        }
+        Ok(total)
+    });
+
+    match res {
+        Ok(total) => {
+            replace_file_safely(&tmp, &dest).map_err(|e| MobileError::Internal {
+                msg: format!("failed finalizing APK: {e}"),
+            })?;
+            Ok(total)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }
 
 pub fn update_browser_allowlist(

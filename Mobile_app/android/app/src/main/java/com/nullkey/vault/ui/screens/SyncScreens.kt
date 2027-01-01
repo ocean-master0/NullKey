@@ -237,8 +237,8 @@ fun DesktopSyncScreen(
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             OutlinedButton(
                 onClick = { coordinator.cancelActiveSync() },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) {
                 Text("Cancel Sync")
             }
         }
@@ -341,6 +341,10 @@ fun DesktopSyncScreen(
                                         statusMsg = "Sync cancelled."
                                         isError = false
                                     }
+                                    is SyncOpResult.WrongMode -> {
+                                        statusMsg = "QR is in 'pair' mode — switch Desktop to 'Sync Paired Phone'."
+                                        isError = true
+                                    }
                                     is SyncOpResult.Failure -> {
                                         statusMsg = res.message
                                         isError = true
@@ -350,7 +354,8 @@ fun DesktopSyncScreen(
                             }
                         },
                         enabled = !busy && selectedPeerId != null && hostInput.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
                     ) {
                         Icon(Icons.Rounded.Sync, contentDescription = null)
                         Text("  Sync Now")
@@ -403,26 +408,32 @@ fun DesktopSyncScreen(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("1-Way `.pqbak` Backup & Restore", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Export a post-quantum encrypted snapshot via SAF (zero cloud SDK). Always keep a matching `pepper.key` offline backup.",
+                    "Export a post-quantum encrypted snapshot via SAF (zero cloud SDK). Always keep a matching pepper.key offline backup.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(
                     onClick = { pqbakPasswordDialog = PqbakDialogMode.PendingExport },
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
-                    Text("Export `.pqbak` Snapshot")
+                    Text("Export .pqbak Snapshot")
                 }
                 OutlinedButton(
                     onClick = { pqbakPasswordDialog = PqbakDialogMode.PendingImport },
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
-                    Text("Import `.pqbak` into Active Profile")
+                    Text("Import .pqbak into Active Profile")
                 }
-                OutlinedButton(onClick = onOpenPepperExport, modifier = Modifier.fillMaxWidth()) {
-                    Text("Export `pepper.key` Recovery File")
+                OutlinedButton(
+                    onClick = onOpenPepperExport,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Text("Export pepper.key Recovery File")
                 }
             }
         }
@@ -460,12 +471,12 @@ fun DesktopSyncScreen(
                                 reload()
                             }.onFailure { statusMsg = it.message; isError = true }
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Save Folder") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Save Folder") }
                     OutlinedButton(
                         onClick = { syncthingTreeLauncher.launch(null) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Pick SAF Tree") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Pick SAF Tree") }
                 }
                 Button(
                     onClick = {
@@ -487,8 +498,8 @@ fun DesktopSyncScreen(
                         }
                     },
                     enabled = !busy && syncthingDir.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Syncthing Sync Now") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Syncthing Sync Now") }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
                         selected = false,
@@ -657,8 +668,8 @@ fun TwofaDowngradeConfirmDialog(
                             .onFailure { errorMsg = it.message }
                             .also { pw.fill(0) }
                     },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Keep 2FA") }
+                    modifier = Modifier.weight(1f).height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Keep 2FA") }
                 Button(
                     onClick = {
                         val pw = password.encodeToByteArray()
@@ -670,8 +681,8 @@ fun TwofaDowngradeConfirmDialog(
                             .onFailure { errorMsg = it.message }
                             .also { pw.fill(0) }
                     },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Accept Disable") }
+                    modifier = Modifier.weight(1f).height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Accept Disable") }
             }
         }
     }

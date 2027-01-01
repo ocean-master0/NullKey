@@ -374,8 +374,8 @@ fun QrScannerScreen(
                             statusText = "Paste a valid QR payload or otpauth:// URI first."
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) {
                     Text("Use Pasted Payload")
                 }
             }

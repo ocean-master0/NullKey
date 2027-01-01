@@ -12,12 +12,13 @@ rust-version.workspace = true
 # Mobile crates (`crates/apm-mobile-ffi`) MUST pass:
 # `default-features = false, features = ["mobile"]`.
 default = ["desktop-full"]
-mobile = []
+mobile = ["pdf-export"]
+pdf-export = ["dep:lopdf"]
 desktop-full = [
+    "pdf-export",
     "dep:axum",
     "dep:candle-core",
     "dep:candle-transformers",
-    "dep:lopdf",
     "dep:rsa",
     "dep:tokenizers",
     "dep:tokio-util",

@@ -115,8 +115,8 @@ fun AutofillSetupScreen(
                         runCatching { context.startActivity(intent) }
                             .onFailure { msg = "Open Android Settings → Passwords & Accounts → Autofill." }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Set NullKey as Autofill Service") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Set NullKey as Autofill Service") }
             }
         }
 
@@ -168,8 +168,8 @@ fun AutofillSetupScreen(
                         runCatching { container.engine.setAutofillExclusion(epoch, newExclusion.trim(), true); newExclusion = ""; reload() }
                             .onFailure { msg = it.message }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Add Exclusion") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Add Exclusion") }
             }
         }
 
@@ -211,8 +211,8 @@ fun AutofillSetupScreen(
                             showTrustAuth = true
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Trust Custom Browser") }
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Trust Custom Browser") }
             }
         }
 

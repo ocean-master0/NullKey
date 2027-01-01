@@ -24,7 +24,9 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EnhancedEncryption
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Key
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.Screenshot
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,7 +71,12 @@ import androidx.fragment.app.FragmentActivity
 import com.nullkey.vault.AppContainer
 import com.nullkey.vault.BuildConfig
 import com.nullkey.vault.R
+import com.nullkey.vault.security.BiometricKeystore
 import com.nullkey.vault.security.DeviceSecurityChecks
+import com.nullkey.vault.ui.components.NkButtonHeight
+import com.nullkey.vault.ui.components.NkButtonShape
+import com.nullkey.vault.ui.components.NkOutlinedButton
+import com.nullkey.vault.ui.components.NkPrimaryButton
 import com.nullkey.vault.ui.components.PreferenceSwitchRow
 import com.nullkey.vault.ui.components.SecureModalDialog
 import com.nullkey.vault.ui.components.SecurePasswordField
@@ -76,9 +84,16 @@ import com.nullkey.vault.ui.components.SensitiveActionAuthSheet
 import com.nullkey.vault.ui.components.SettingsDivider
 import com.nullkey.vault.ui.components.SettingsNavRow
 import com.nullkey.vault.ui.components.SettingsSection
+import com.nullkey.vault.ui.components.cleanUserMessage
 import com.nullkey.vault.ui.theme.StatusAmber
+import com.nullkey.vault.updater.UpdaterBridge
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.apm_mobile_ffi.BehaviorStatusView
+import uniffi.apm_mobile_ffi.RemoteUpdateCheckView
 import uniffi.apm_mobile_ffi.TrashEntryView
+import java.io.File
 
 private enum class BioEnrollMode { LOGIN, IN_APP }
 
@@ -96,6 +111,7 @@ fun SettingsScreen(
     onOpenShamir: () -> Unit,
     onOpenDuress: () -> Unit,
     onOpenProfiles: () -> Unit,
+    onOpenExportDecrypt: () -> Unit,
     onOpenPepperExport: () -> Unit,
     onOpenAutofillSetup: () -> Unit,
     onOpenSync: () -> Unit,
@@ -120,12 +136,18 @@ fun SettingsScreen(
     var showDisableCaptureAuth by remember { mutableStateOf(false) }
     var bioEnrollDialog by remember { mutableStateOf<BioEnrollMode?>(null) }
     var bioRevokeDialog by remember { mutableStateOf<BioEnrollMode?>(null) }
+    var behaviorStatus by remember { mutableStateOf<BehaviorStatusView?>(null) }
+    var pendingBehaviorMode by remember { mutableStateOf<String?>(null) }
+    var showBehaviorResetAuth by remember { mutableStateOf(false) }
+    var updateBusy by remember { mutableStateOf(false) }
+    var updateCheckResult by remember { mutableStateOf<RemoteUpdateCheckView?>(null) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var updateStatusMsg by remember { mutableStateOf<String?>(null) }
 
-    val canBiometric = remember(context) {
-        BiometricManager.from(context)
-            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
-            BiometricManager.BIOMETRIC_SUCCESS
+    val bioUnavailableReason = remember(context) {
+        BiometricKeystore.biometricUnavailableReason(context)
     }
+    val canBiometric = bioUnavailableReason == null
     val supportsMonet = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     fun reloadStatus() {
@@ -137,14 +159,17 @@ fun SettingsScreen(
                 container.engine.listBiometricSlots(epoch).isNotEmpty()
             bioReauthEnrolled = container.biometricKeystore.hasReauthAlias() &&
                 container.engine.hasInAppBioReauth(epoch)
+            behaviorStatus = container.engine.behaviorStatus(epoch)
         }
     }
 
     LaunchedEffect(epoch) { reloadStatus() }
 
-    val activeProfile = remember(epoch) {
-        runCatching { container.engine.listProfiles().firstOrNull { it.isActive }?.name }.getOrNull() ?: "Personal"
+    val activeProfileEntry = remember(epoch) {
+        runCatching { container.engine.listProfiles().firstOrNull { it.isActive } }.getOrNull()
     }
+    val activeProfile = activeProfileEntry?.name ?: "Personal"
+    val activeProfileId = activeProfileEntry?.id ?: "default"
     val authStatus = remember(epoch) {
         runCatching { container.engine.authStatus() }.getOrNull()
     }
@@ -328,7 +353,7 @@ fun SettingsScreen(
                 icon = Icons.Rounded.Fingerprint,
                 title = "Biometric Login Unlock",
                 subtitle = if (!canBiometric) {
-                    "Requires Class-3 biometric enrolled in Android Settings."
+                    bioUnavailableReason ?: "Class-3 biometric unavailable."
                 } else if (bioLoginEnrolled) {
                     "Enabled (${if (container.biometricKeystore.usedStrongBox()) "StrongBox" else "TEE"})."
                 } else {
@@ -345,7 +370,7 @@ fun SettingsScreen(
                 icon = Icons.Rounded.Shield,
                 title = "Biometric In-App Actions",
                 subtitle = if (!canBiometric) {
-                    "Requires Class-3 biometric enrolled in Android Settings."
+                    bioUnavailableReason ?: "Class-3 biometric unavailable."
                 } else if (bioReauthEnrolled) {
                     "Tier 1 actions use biometrics. Rotation & 2FA stay Master-Password-only."
                 } else {
@@ -357,6 +382,48 @@ fun SettingsScreen(
                     if (want) bioEnrollDialog = BioEnrollMode.IN_APP else bioRevokeDialog = BioEnrollMode.IN_APP
                 },
             )
+            SettingsDivider(startInset = 16.dp)
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Touch Behavioral Guard", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                val bStatus = behaviorStatus
+                Text(
+                    text = if (bStatus != null) {
+                        "${bStatus.statusLabel} · Trust ${bStatus.trustScore.toInt()}% (timing only — zero keystrokes)"
+                    } else {
+                        "Passive touch cadence monitor (timing only — zero keystrokes)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val bModes = listOf("off" to "Off", "balanced" to "Balanced", "strict" to "Strict")
+                val curMode = bStatus?.mode ?: "balanced"
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    bModes.forEachIndexed { idx, (key, label) ->
+                        SegmentedButton(
+                            selected = curMode == key,
+                            onClick = {
+                                if (key == curMode) return@SegmentedButton
+                                val rank = mapOf("off" to 0, "balanced" to 1, "strict" to 2)
+                                if ((rank[key] ?: 1) < (rank[curMode] ?: 1)) {
+                                    pendingBehaviorMode = key
+                                } else {
+                                    runCatching {
+                                        behaviorStatus = container.engine.behaviorSetMode(epoch, key, ByteArray(0))
+                                    }.onFailure { statusMsg = it.cleanUserMessage(); isError = true }
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = bModes.size),
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                NkOutlinedButton(
+                    text = "Reset Baseline",
+                    compact = true,
+                    onClick = { showBehaviorResetAuth = true },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         // Vault & Security Section
@@ -397,6 +464,13 @@ fun SettingsScreen(
                 title = "Profiles Manager",
                 subtitle = "Active: $activeProfile",
                 onClick = onOpenProfiles,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.FileDownload,
+                title = "Export & Decrypt (PDF / TXT)",
+                subtitle = "Dual-password encrypted export & zero-disk decrypt viewer.",
+                onClick = onOpenExportDecrypt,
             )
             SettingsDivider()
             SettingsNavRow(
@@ -449,6 +523,108 @@ fun SettingsScreen(
 
         // System & Diagnostics Section
         SettingsSection(title = "System & Diagnostics") {
+            if (UpdaterBridge.SUPPORTS_UPDATE_CHECK) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("App Updates (GitHub)", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("Installed: v${BuildConfig.VERSION_NAME} (Ed25519 + SHA-256 verified)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    updateStatusMsg?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    val upd = updateCheckResult
+                    if (upd != null && upd.updateAvailable) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Update Available: ${upd.tagName} (Verified ✓)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                if (upd.releaseNotes.isNotBlank()) {
+                                    Text(upd.releaseNotes.take(280), style = MaterialTheme.typography.bodySmall)
+                                }
+                                val apk = downloadedApkFile
+                                if (apk == null) {
+                                    NkPrimaryButton(
+                                        text = if (updateBusy) "Downloading & Verifying…" else "Download Verified APK",
+                                        icon = Icons.Rounded.Download,
+                                        enabled = !updateBusy,
+                                        compact = true,
+                                        onClick = {
+                                            updateBusy = true
+                                            scope.launch {
+                                                val res = withContext(Dispatchers.IO) {
+                                                    runCatching { UpdaterBridge.downloadVerifiedApk(context, container.engine, upd) }
+                                                }
+                                                updateBusy = false
+                                                res.onSuccess {
+                                                    downloadedApkFile = it
+                                                    updateStatusMsg = "APK SHA-256 verified — ready to install."
+                                                }.onFailure {
+                                                    updateStatusMsg = it.cleanUserMessage("Download failed.")
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    NkPrimaryButton(
+                                        text = if (UpdaterBridge.canRequestInstall(context)) "Install Update" else "Allow Install & Update",
+                                        enabled = !updateBusy,
+                                        compact = true,
+                                        onClick = {
+                                            if (UpdaterBridge.canRequestInstall(context)) {
+                                                UpdaterBridge.launchApkInstaller(context, apk)
+                                            } else {
+                                                UpdaterBridge.openInstallPermissionSettings(context)
+                                                updateStatusMsg = "Enable 'Install unknown apps' for NullKey, then tap Install Update again."
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    NkOutlinedButton(
+                        text = if (updateBusy) "Checking…" else "Check for Updates",
+                        enabled = !updateBusy,
+                        compact = true,
+                        onClick = {
+                            updateBusy = true
+                            downloadedApkFile = null
+                            updateStatusMsg = null
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        UpdaterBridge.checkLatestMobileRelease(
+                                            container.engine,
+                                            BuildConfig.VERSION_CODE.toULong(),
+                                        )
+                                    }
+                                }
+                                updateBusy = false
+                                res.onSuccess {
+                                    updateCheckResult = it
+                                    updateStatusMsg = if (it.updateAvailable) {
+                                        "New signed release ${it.tagName} found."
+                                    } else {
+                                        "You are up to date (${it.tagName})."
+                                    }
+                                }.onFailure {
+                                    updateStatusMsg = it.cleanUserMessage("Update check failed.")
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                SettingsDivider()
+            }
             SettingsNavRow(
                 icon = Icons.Rounded.Build,
                 title = "Utilities, Offline Tools & Crashes",
@@ -471,16 +647,64 @@ fun SettingsScreen(
                 containerColor = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
             ),
-            shape = RoundedCornerShape(20.dp),
+            shape = NkButtonShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
+                .height(NkButtonHeight),
         ) {
             Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text("Lock Vault Now & Clear Clipboard", fontWeight = FontWeight.SemiBold)
         }
         Spacer(modifier = Modifier.height(104.dp))
+    }
+
+    pendingBehaviorMode?.let { targetMode ->
+        SensitiveActionAuthSheet(
+            container = container,
+            epoch = epoch,
+            captureProtection = settings.captureProtection,
+            title = "Lower Behavioral Protection?",
+            description = "Switching Touch Behavioral Guard to '${targetMode.uppercase()}' reduces anomaly sensitivity.",
+            confirmLabel = "Confirm",
+            onDismiss = { pendingBehaviorMode = null },
+            onAuthenticated = { pwBytes, _ ->
+                pendingBehaviorMode = null
+                runCatching {
+                    behaviorStatus = container.engine.behaviorSetMode(epoch, targetMode, pwBytes.copyOf())
+                    statusMsg = "Behavioral Guard set to ${targetMode.uppercase()}."
+                    isError = false
+                }.onFailure {
+                    statusMsg = it.cleanUserMessage("Failed updating behavioral mode.")
+                    isError = true
+                }
+                pwBytes.fill(0)
+            },
+        )
+    }
+
+    if (showBehaviorResetAuth) {
+        SensitiveActionAuthSheet(
+            container = container,
+            epoch = epoch,
+            captureProtection = settings.captureProtection,
+            title = "Reset Behavioral Baseline?",
+            description = "Clears your learned touch cadence profile and restarts calibration.",
+            confirmLabel = "Reset",
+            onDismiss = { showBehaviorResetAuth = false },
+            onAuthenticated = { pwBytes, _ ->
+                showBehaviorResetAuth = false
+                runCatching {
+                    behaviorStatus = container.engine.behaviorResetProfile(epoch, pwBytes.copyOf())
+                    statusMsg = "Behavioral baseline reset."
+                    isError = false
+                }.onFailure {
+                    statusMsg = it.cleanUserMessage("Failed resetting baseline.")
+                    isError = true
+                }
+                pwBytes.fill(0)
+            },
+        )
     }
 
     if (showDisableCaptureAuth) {
@@ -514,7 +738,8 @@ fun SettingsScreen(
     bioEnrollDialog?.let { mode ->
         var pw by remember { mutableStateOf("") }
         var err by remember { mutableStateOf<String?>(null) }
-        SecureModalDialog(captureProtection = settings.captureProtection, onDismissRequest = { bioEnrollDialog = null }) {
+        var enrollBusy by remember { mutableStateOf(false) }
+        SecureModalDialog(captureProtection = settings.captureProtection, onDismissRequest = { if (!enrollBusy) bioEnrollDialog = null }) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     if (mode == BioEnrollMode.LOGIN) "Enroll Biometric Login" else "Enroll In-App Biometrics",
@@ -533,25 +758,31 @@ fun SettingsScreen(
                 SecurePasswordField(value = pw, onValueChange = { pw = it; err = null }, label = "Master Password")
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = { bioEnrollDialog = null }, modifier = Modifier.weight(1f)) { Text("Cancel") }
-                    Button(
-                        enabled = pw.isNotEmpty(),
+                    NkOutlinedButton(
+                        text = "Cancel",
+                        enabled = !enrollBusy,
+                        onClick = { bioEnrollDialog = null },
+                        modifier = Modifier.weight(1f),
+                    )
+                    NkPrimaryButton(
+                        text = if (enrollBusy) "Saving…" else "Continue",
+                        enabled = pw.isNotEmpty() && !enrollBusy,
                         onClick = {
                             val activity = context as? FragmentActivity ?: run {
                                 err = "Biometric prompt unavailable."
-                                return@Button
+                                return@NkPrimaryButton
                             }
                             val pwCopy = pw.encodeToByteArray()
                             val (cipher, sb) = runCatching {
                                 if (mode == BioEnrollMode.LOGIN) {
-                                    container.biometricKeystore.prepareEnrollCipher("default")
+                                    container.biometricKeystore.prepareEnrollCipher()
                                 } else {
                                     container.biometricKeystore.prepareReauthEnrollCipher()
                                 }
                             }.getOrElse {
                                 pwCopy.fill(0)
-                                err = it.message ?: "Hardware keystore unavailable."
-                                return@Button
+                                err = it.cleanUserMessage("Hardware keystore unavailable.")
+                                return@NkPrimaryButton
                             }
                             val guard = container.acquireSuppressAutoLock()
                             val prompt = BiometricPrompt(
@@ -562,48 +793,76 @@ fun SettingsScreen(
                                         guard.close()
                                         val authedCipher = result.cryptoObject?.cipher ?: run {
                                             pwCopy.fill(0)
+                                            err = "Hardware cipher missing after biometric prompt."
                                             return
                                         }
-                                        try {
+                                        enrollBusy = true
+                                        val rawSecret = runCatching {
                                             if (mode == BioEnrollMode.LOGIN) {
-                                                val (rawSecret, _) = container.biometricKeystore.finishEnroll(authedCipher, sb)
-                                                try {
-                                                    val slotId = container.engine.enrollBiometricSlot(
-                                                        epoch,
-                                                        pwCopy.copyOf(),
-                                                        rawSecret.copyOf(),
-                                                        "Android Biometric",
-                                                        false,
-                                                    )
-                                                    container.biometricKeystore.bindSlotId(slotId)
-                                                } finally {
-                                                    rawSecret.fill(0)
-                                                }
-                                                statusMsg = "Biometric Login enrolled (${if (sb) "StrongBox" else "TEE"})."
+                                                container.biometricKeystore.finishEnroll(authedCipher, activeProfileId, sb).first
                                             } else {
-                                                val rawSecret = container.biometricKeystore.finishReauthEnroll(authedCipher, sb)
+                                                container.biometricKeystore.finishReauthEnroll(authedCipher, sb)
+                                            }
+                                        }.getOrElse {
+                                            pwCopy.fill(0)
+                                            enrollBusy = false
+                                            err = it.cleanUserMessage("Failed sealing biometric key.")
+                                            return
+                                        }
+                                        scope.launch {
+                                            val saveRes = withContext(Dispatchers.Default) {
                                                 try {
-                                                    container.engine.enrollInAppBioReauth(epoch, pwCopy.copyOf(), rawSecret.copyOf())
+                                                    if (mode == BioEnrollMode.LOGIN) {
+                                                        val slotId = container.engine.enrollBiometricSlot(
+                                                            epoch,
+                                                            pwCopy.copyOf(),
+                                                            rawSecret.copyOf(),
+                                                            "Android Biometric",
+                                                            false,
+                                                        )
+                                                        container.biometricKeystore.bindSlotId(slotId)
+                                                    } else {
+                                                        container.engine.enrollInAppBioReauth(
+                                                            epoch,
+                                                            pwCopy.copyOf(),
+                                                            rawSecret.copyOf(),
+                                                        )
+                                                    }
+                                                    Result.success(Unit)
+                                                } catch (t: Throwable) {
+                                                    if (mode == BioEnrollMode.LOGIN) container.biometricKeystore.clearAll()
+                                                    else container.biometricKeystore.clearReauth()
+                                                    Result.failure(t)
                                                 } finally {
                                                     rawSecret.fill(0)
+                                                    pwCopy.fill(0)
                                                 }
-                                                statusMsg = "Biometric In-App Actions enrolled (${if (sb) "StrongBox" else "TEE"})."
                                             }
-                                            isError = false
-                                            bioEnrollDialog = null
-                                            reloadStatus()
-                                        } catch (t: Throwable) {
-                                            if (mode == BioEnrollMode.LOGIN) container.biometricKeystore.clearAll()
-                                            else container.biometricKeystore.clearReauth()
-                                            err = t.message ?: "Enrollment failed."
-                                        } finally {
-                                            pwCopy.fill(0)
+                                            enrollBusy = false
+                                            saveRes.onSuccess {
+                                                statusMsg = if (mode == BioEnrollMode.LOGIN) {
+                                                    "Biometric Login enrolled (${if (sb) "StrongBox" else "TEE"})."
+                                                } else {
+                                                    "Biometric In-App Actions enrolled (${if (sb) "StrongBox" else "TEE"})."
+                                                }
+                                                isError = false
+                                                bioEnrollDialog = null
+                                                reloadStatus()
+                                            }.onFailure { t ->
+                                                err = t.cleanUserMessage("Enrollment failed — check your Master Password.")
+                                            }
                                         }
                                     }
 
                                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                                         guard.close()
                                         pwCopy.fill(0)
+                                        if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                                            errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                                            errorCode != BiometricPrompt.ERROR_CANCELED
+                                        ) {
+                                            err = errString.toString()
+                                        }
                                     }
 
                                     override fun onAuthenticationFailed() {
@@ -620,7 +879,7 @@ fun SettingsScreen(
                             prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
                         },
                         modifier = Modifier.weight(1f),
-                    ) { Text("Continue") }
+                    )
                 }
             }
         }
@@ -666,8 +925,8 @@ fun SettingsScreen(
                                 bytes.fill(0)
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Disable") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Disable") }
                 }
             }
         }

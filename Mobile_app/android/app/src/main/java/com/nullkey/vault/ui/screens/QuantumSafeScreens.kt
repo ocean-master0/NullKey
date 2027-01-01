@@ -244,8 +244,8 @@ fun QuantumSafeHomeScreen(
                 }
                 OutlinedButton(
                     onClick = { openSafTreeLauncher.launch(null) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) {
                     Text("Open USB / SD Card (SAF Read-Only Stream)")
                 }
                 if (safes.isEmpty()) {
@@ -474,8 +474,8 @@ fun QuantumSafeHomeScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Unlock SAF") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Unlock SAF") }
                 }
             }
         }

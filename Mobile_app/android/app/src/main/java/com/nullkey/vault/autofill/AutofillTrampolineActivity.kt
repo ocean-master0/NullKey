@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -138,8 +139,8 @@ class AutofillTrampolineActivity : FragmentActivity() {
                                             bytes.fill(0)
                                         }
                                     },
-                                    modifier = Modifier.weight(1f),
-                                ) { Text("Unlock") }
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Unlock") }
                             }
                         } else if (matches.isNotEmpty()) {
                             Text("Choose an account:", style = MaterialTheme.typography.titleMedium)
@@ -159,8 +160,8 @@ class AutofillTrampolineActivity : FragmentActivity() {
                                             cancelAndFinish()
                                         }
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) {
                                     Text("${item.website} — ${item.username.ifBlank { "(no username)" }}")
                                 }
                             }
@@ -176,15 +177,15 @@ class AutofillTrampolineActivity : FragmentActivity() {
                                         generated?.fill(0)
                                         generated = app.engine.generatePassword(24u, true, true, true, true)
                                     },
-                                    modifier = Modifier.weight(1f),
-                                ) { Text("Generate") }
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Generate") }
                                 Button(
                                     onClick = {
                                         val g = generated ?: app.engine.generatePassword(24u, true, true, true, true)
                                         returnDatasetAndFinish(null, passwordId, ByteArray(0), g, "Generated")
                                     },
-                                    modifier = Modifier.weight(1f),
-                                ) { Text("Fill Password") }
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Fill Password") }
                             }
                         }
                     }

@@ -778,3 +778,86 @@ pub struct UpdateVerifyResult {
     pub download_url: String,
     pub update_available: bool,
 }
+
+// ==================== WAVE 4-5 RECORDS (`#6` Export/Decrypt, `#7` Behavior, `#10` Updater) ====================
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ExportSelectionInput {
+    pub export_all: bool,
+    pub password_ids: Vec<i64>,
+    pub note_ids: Vec<i64>,
+    pub card_ids: Vec<String>,
+    pub identity_ids: Vec<String>,
+    pub backup_platform_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ExportBytesResult {
+    pub format: String,
+    pub item_count: u32,
+    pub encrypted_bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DecryptExportPreview {
+    pub format: String,
+    pub text_utf8: Vec<u8>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BehaviorWindowInput {
+    pub pointer_samples: u32,
+    pub key_samples: u32,
+    pub env_signature: Option<String>,
+    pub vel_mean: Option<f64>,
+    pub vel_p90: Option<f64>,
+    pub accel_p90: Option<f64>,
+    pub straightness_mean: Option<f64>,
+    pub turn_rate_hz: Option<f64>,
+    pub micro_jitter_ratio: Option<f64>,
+    pub click_hold_mean_ms: Option<f64>,
+    pub click_hold_std_ms: Option<f64>,
+    pub pre_click_pause_ms: Option<f64>,
+    pub scroll_cadence_ms: Option<f64>,
+    pub key_dwell_mean_ms: Option<f64>,
+    pub key_dwell_std_ms: Option<f64>,
+    pub key_flight_mean_ms: Option<f64>,
+    pub key_flight_std_ms: Option<f64>,
+    pub jerk_p90: Option<f64>,
+    pub curvature_max: Option<f64>,
+    pub submovement_ratio: Option<f64>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BehaviorStatusView {
+    pub mode: String,
+    pub calibrated: bool,
+    pub active_windows: u64,
+    pub target_windows: u64,
+    pub sessions_count: u64,
+    pub target_sessions: u64,
+    pub trust_score: f64,
+    pub cusum_score: f64,
+    pub stepup_active: bool,
+    pub stepup_remaining_secs: u64,
+    pub status_label: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BehaviorDecisionView {
+    pub action: String,
+    pub trust_score: f64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RemoteUpdateCheckView {
+    pub update_available: bool,
+    pub version_code: u64,
+    pub version_name: String,
+    pub tag_name: String,
+    pub apk_sha256: String,
+    pub download_url: String,
+    pub release_notes: String,
+    pub verified_ed25519: bool,
+}

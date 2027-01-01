@@ -16,6 +16,7 @@ sealed interface SyncOpResult<out T> {
     data class Success<T>(val value: T) : SyncOpResult<T>
     data class RotationConflict(val message: String) : SyncOpResult<Nothing>
     data class ProfileMismatch(val message: String) : SyncOpResult<Nothing>
+    data class WrongMode(val qrJson: String, val detectedMode: String) : SyncOpResult<Nothing>
     data object Cancelled : SyncOpResult<Nothing>
     data class Failure(val message: String) : SyncOpResult<Nothing>
 }
@@ -59,8 +60,16 @@ class LanSyncCoordinator(private val container: AppContainer) {
     suspend fun syncWithQr(
         epoch: ULong,
         qrJson: String,
-    ): SyncOpResult<SyncSummary> = runGuarded {
-        container.engine.syncLanP2p(epoch, qrJson)
+    ): SyncOpResult<SyncSummary> {
+        val detectedMode = runCatching {
+            org.json.JSONObject(qrJson).optString("mode", "").lowercase()
+        }.getOrDefault("")
+        if (detectedMode == "pair") {
+            return SyncOpResult.WrongMode(qrJson = qrJson, detectedMode = "pair")
+        }
+        return runGuarded {
+            container.engine.syncLanP2p(epoch, qrJson)
+        }
     }
 
     suspend fun syncPaired(
@@ -96,19 +105,24 @@ class LanSyncCoordinator(private val container: AppContainer) {
         }
     }
 
+    private fun clean(msg: String?, fallback: String): String {
+        val raw = msg?.trim().orEmpty()
+        return if (raw.isEmpty()) fallback else raw.removePrefix("msg=").trim().ifEmpty { fallback }
+    }
+
     private suspend fun <T> runGuarded(block: () -> T): SyncOpResult<T> =
         withContext(Dispatchers.IO) {
             container.acquireSuppressAutoLock(120_000L).use {
                 try {
                     SyncOpResult.Success(block())
                 } catch (e: MobileException.RotationConflict) {
-                    SyncOpResult.RotationConflict(e.message ?: "Peer rotated vault keys.")
+                    SyncOpResult.RotationConflict(clean(e.message, "Peer rotated vault keys."))
                 } catch (e: MobileException.ProfileMismatch) {
-                    SyncOpResult.ProfileMismatch(e.message ?: "QR profile does not match active profile.")
+                    SyncOpResult.ProfileMismatch(clean(e.message, "QR profile does not match active profile."))
                 } catch (_: MobileException.Cancelled) {
                     SyncOpResult.Cancelled
                 } catch (t: Throwable) {
-                    SyncOpResult.Failure(t.message ?: "LAN sync failed.")
+                    SyncOpResult.Failure(clean(t.message, "LAN sync failed."))
                 }
             }
         }

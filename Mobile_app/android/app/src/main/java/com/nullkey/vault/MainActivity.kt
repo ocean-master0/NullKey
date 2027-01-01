@@ -28,13 +28,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.nullkey.vault.qr.QrScannerScreen
 import com.nullkey.vault.security.FlagSecureHelper
+import com.nullkey.vault.security.TouchBehaviorAccumulator
+import com.nullkey.vault.security.observeTouchBehavior
+import com.nullkey.vault.updater.UpdaterBridge
 import com.nullkey.vault.ui.components.AdaptiveNavRail
 import com.nullkey.vault.ui.components.FloatingPillBottomBar
 import com.nullkey.vault.ui.components.MainTab
+import com.nullkey.vault.ui.components.NkOutlinedButton
+import com.nullkey.vault.ui.components.NkPrimaryButton
+import com.nullkey.vault.ui.components.SecureModalDialog
+import com.nullkey.vault.ui.components.SensitiveActionAuthSheet
+import com.nullkey.vault.ui.components.cleanUserMessage
 import com.nullkey.vault.sync.LanSyncCoordinator
 import com.nullkey.vault.sync.SyncOpResult
 import com.nullkey.vault.ui.screens.AutofillSetupScreen
@@ -43,6 +53,14 @@ import com.nullkey.vault.ui.screens.CreateEditItemScreen
 import com.nullkey.vault.ui.screens.DesktopSyncScreen
 import com.nullkey.vault.ui.screens.DeviceWarningsScreen
 import com.nullkey.vault.ui.screens.DuressSetupScreen
+import com.nullkey.vault.ui.screens.ExportDecryptScreen
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.delay
+import kotlin.math.hypot
 import com.nullkey.vault.ui.screens.IncomingRotationWizardDialog
 import com.nullkey.vault.ui.screens.ItemDetailScreen
 import com.nullkey.vault.ui.screens.LockedShamirRecoveryScreen
@@ -82,6 +100,7 @@ private sealed interface OverlayRoute {
     data object LockedShamir : OverlayRoute
     data object Duress : OverlayRoute
     data object Profiles : OverlayRoute
+    data object ExportDecrypt : OverlayRoute
     data object PepperExport : OverlayRoute
     data object AutofillSetup : OverlayRoute
     data object Sync : OverlayRoute
@@ -101,6 +120,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val container = (application as NullKeyApp).container
+        UpdaterBridge.cleanupOldUpdates(this)
         enableEdgeToEdge()
         FlagSecureHelper.applyToActivity(this, true)
 
@@ -125,7 +145,37 @@ class MainActivity : FragmentActivity() {
             var pendingBootstrap by remember { mutableStateOf<BootstrapResultView?>(null) }
             var showTwofaDowngradeModal by remember { mutableStateOf(false) }
             var globalRotationConflict by remember { mutableStateOf<String?>(null) }
+            var pendingWrongModePairQr by remember { mutableStateOf<String?>(null) }
+            var behaviorStepUpReason by remember { mutableStateOf<String?>(null) }
+            val behaviorAccumulator = remember { TouchBehaviorAccumulator() }
             val syncCoordinator = remember(container) { LanSyncCoordinator(container) }
+            val config = LocalConfiguration.current
+            val density = LocalDensity.current
+            val screenDiagPx = with(density) {
+                hypot(config.screenWidthDp.dp.toPx(), config.screenHeightDp.dp.toPx())
+            }
+            val envSig = "${config.orientation}:${config.screenWidthDp / 100}"
+
+            LaunchedEffect(isUnlocked, epoch) {
+                if (!isUnlocked) {
+                    behaviorStepUpReason = null
+                    return@LaunchedEffect
+                }
+                while (true) {
+                    delay(30_000L)
+                    val win = behaviorAccumulator.flushIfDue(envSig) ?: continue
+                    val dec = runCatching { container.engine.behaviorRecordWindow(epoch, win) }.getOrNull() ?: continue
+                    when (dec.action) {
+                        "step_up" -> behaviorStepUpReason = dec.reason
+                        "lock" -> {
+                            overlay = null
+                            behaviorStepUpReason = null
+                            container.lockVault()
+                            snackbarHostState.showSnackbar("Vault auto-locked by Behavioral Guard.")
+                        }
+                    }
+                }
+            }
 
             LaunchedEffect(isUnlocked, epoch) {
                 if (isUnlocked) {
@@ -162,6 +212,11 @@ class MainActivity : FragmentActivity() {
 
             fun copySensitive(label: String, secretBytes: ByteArray) {
                 val clearSecs = settings.clipboardClearSecs.toLong()
+                if (isUnlocked) {
+                    runCatching {
+                        container.engine.behaviorRecordSecretAccess(epoch, label.hashCode().toLong())
+                    }
+                }
                 container.clipboardShield.copySensitive(label, secretBytes, clearSecs)
                 scope.launch {
                     val msg = if (clearSecs > 0L) {
@@ -198,7 +253,8 @@ class MainActivity : FragmentActivity() {
                                 .fillMaxSize()
                                 .padding(innerPadding)
                                 .consumeWindowInsets(innerPadding)
-                                .imePadding(),
+                                .imePadding()
+                                .observeTouchBehavior(behaviorAccumulator, screenDiagPx),
                         ) {
                             when {
                                 !isUnlocked && overlay is OverlayRoute.QrScan -> {
@@ -221,6 +277,9 @@ class MainActivity : FragmentActivity() {
                                                     }
                                                     is SyncOpResult.Cancelled -> {
                                                         snackbarHostState.showSnackbar("Pairing cancelled.")
+                                                    }
+                                                    is SyncOpResult.WrongMode -> {
+                                                        snackbarHostState.showSnackbar("Switch Desktop to 'Pair New Phone' QR mode and scan again.")
                                                     }
                                                     is SyncOpResult.Failure -> {
                                                         snackbarHostState.showSnackbar(res.message)
@@ -315,6 +374,9 @@ class MainActivity : FragmentActivity() {
                                                                 "Synced with ${s.peerDeviceId} (sent ${s.itemsSent}, recv ${s.itemsReceived})",
                                                             )
                                                         }
+                                                        is SyncOpResult.WrongMode -> {
+                                                            pendingWrongModePairQr = res.qrJson
+                                                        }
                                                         is SyncOpResult.RotationConflict -> {
                                                             globalRotationConflict = res.message
                                                         }
@@ -392,6 +454,14 @@ class MainActivity : FragmentActivity() {
                                         container = container,
                                         epoch = epoch,
                                         onSwitchedProfile = { overlay = null },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.ExportDecrypt -> {
+                                    ExportDecryptScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        onCopySensitive = ::copySensitive,
                                         onBack = { overlay = null },
                                     )
                                 }
@@ -489,6 +559,7 @@ class MainActivity : FragmentActivity() {
                                                         onOpenShamir = { overlay = OverlayRoute.Shamir },
                                                         onOpenDuress = { overlay = OverlayRoute.Duress },
                                                         onOpenProfiles = { overlay = OverlayRoute.Profiles },
+                                                        onOpenExportDecrypt = { overlay = OverlayRoute.ExportDecrypt },
                                                         onOpenPepperExport = { overlay = OverlayRoute.PepperExport },
                                                         onOpenAutofillSetup = { overlay = OverlayRoute.AutofillSetup },
                                                         onOpenSync = { overlay = OverlayRoute.Sync },
@@ -568,6 +639,77 @@ class MainActivity : FragmentActivity() {
                                     overlay = OverlayRoute.QrScan(if (isUnlocked) "sync" else "pair")
                                 },
                                 onDismiss = { globalRotationConflict = null },
+                            )
+                        }
+
+                        pendingWrongModePairQr?.let { qrJson ->
+                            SecureModalDialog(
+                                captureProtection = settings.captureProtection,
+                                onDismissRequest = { pendingWrongModePairQr = null },
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        "Desktop QR is in 'Pair' Mode",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        "Your Desktop is showing a 'Pair New Phone' QR, which imports a full vault snapshot as a profile.\n\n• To merge changes with your current unlocked vault, click 'Sync Paired Phone' on Desktop and scan again.\n• Or import this Desktop vault right now as a separate paired profile.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    NkPrimaryButton(
+                                        text = "Import as Paired Profile",
+                                        onClick = {
+                                            pendingWrongModePairQr = null
+                                            scope.launch {
+                                                when (val res = syncCoordinator.bootstrapFromQr(qrJson, "Desktop Peer", "Desktop Vault")) {
+                                                    is SyncOpResult.Success -> pendingBootstrap = res.value
+                                                    is SyncOpResult.Failure -> snackbarHostState.showSnackbar(res.message)
+                                                    is SyncOpResult.RotationConflict -> globalRotationConflict = res.message
+                                                    is SyncOpResult.ProfileMismatch -> snackbarHostState.showSnackbar(res.message)
+                                                    is SyncOpResult.WrongMode -> snackbarHostState.showSnackbar("Unexpected QR mode.")
+                                                    is SyncOpResult.Cancelled -> snackbarHostState.showSnackbar("Pairing cancelled.")
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    NkOutlinedButton(
+                                        text = "Close & Use Sync Mode",
+                                        onClick = { pendingWrongModePairQr = null },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+
+                        behaviorStepUpReason?.let { reason ->
+                            SensitiveActionAuthSheet(
+                                container = container,
+                                epoch = epoch,
+                                captureProtection = settings.captureProtection,
+                                title = "Verify It's You",
+                                description = reason,
+                                confirmLabel = "Verify",
+                                onDismiss = {
+                                    behaviorStepUpReason = null
+                                    container.lockVault()
+                                },
+                                onAuthenticated = { pwBytes, _ ->
+                                    runCatching {
+                                        container.engine.behaviorResolveStepup(epoch, pwBytes.copyOf())
+                                        behaviorStepUpReason = null
+                                    }.onFailure {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(it.cleanUserMessage("Verification failed."))
+                                        }
+                                    }
+                                    pwBytes.fill(0)
+                                },
                             )
                         }
                     }

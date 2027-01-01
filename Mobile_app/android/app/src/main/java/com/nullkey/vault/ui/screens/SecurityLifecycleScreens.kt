@@ -127,8 +127,8 @@ fun Step2ChallengeScreen(
                     bytes.fill(0)
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Verify & Unlock") }
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Verify & Unlock") }
         Spacer(modifier = Modifier.height(8.dp))
         TextButton(onClick = { useRecoveryCode = !useRecoveryCode; code = ""; errorMsg = null }) {
             Text(if (useRecoveryCode) "Use 6-Digit Authenticator Code" else "Lost phone? Use Emergency Recovery Code")
@@ -219,8 +219,8 @@ fun PasswordRotationScreen(
                     next.fill(0)
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Rotate Password") }
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Rotate Password") }
     }
 
     if (showLeaveConfirm) {
@@ -313,8 +313,8 @@ fun TwofaAndRecoveryScreen(
                                 bytes.fill(0)
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Disable Login 2FA") }
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Disable Login 2FA") }
                 } else if (enroll == null) {
                     Button(
                         onClick = {
@@ -327,8 +327,8 @@ fun TwofaAndRecoveryScreen(
                                 bytes.fill(0)
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Enable Login 2FA") }
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Enable Login 2FA") }
                 } else {
                     val bmp = remember(enroll!!.qrPng) {
                         BitmapFactory.decodeByteArray(enroll!!.qrPng, 0, enroll!!.qrPng.size)
@@ -355,8 +355,8 @@ fun TwofaAndRecoveryScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { container.engine.twofaCancelEnroll(); enroll = null },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Cancel") }
+                            modifier = Modifier.weight(1f).height(48.dp),
+                         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Cancel") }
                         Button(
                             onClick = {
                                 val bytes = verifyCode.trim().encodeToByteArray()
@@ -376,8 +376,8 @@ fun TwofaAndRecoveryScreen(
                                     bytes.fill(0)
                                 }
                             },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Verify & Enable") }
+                            modifier = Modifier.weight(1f).height(48.dp),
+                         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Verify & Enable") }
                     }
                 }
             }
@@ -407,8 +407,8 @@ fun TwofaAndRecoveryScreen(
                                 bytes.fill(0)
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Generate 10") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Generate 10") }
                     OutlinedButton(
                         onClick = {
                             val bytes = pw.encodeToByteArray()
@@ -423,8 +423,8 @@ fun TwofaAndRecoveryScreen(
                                 bytes.fill(0)
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Revoke All") }
+                        modifier = Modifier.weight(1f).height(48.dp),
+                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Revoke All") }
                 }
                 generatedCodes?.let { batch ->
                     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
@@ -529,8 +529,8 @@ fun ShamirKitScreen(
                         bytes.fill(0)
                     }
                 },
-                modifier = Modifier.weight(1f),
-            ) { Text("Generate Kit") }
+                modifier = Modifier.weight(1f).height(48.dp),
+             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Generate Kit") }
             OutlinedButton(
                 onClick = {
                     val bytes = pw.encodeToByteArray()
@@ -545,8 +545,8 @@ fun ShamirKitScreen(
                         bytes.fill(0)
                     }
                 },
-                modifier = Modifier.weight(1f),
-            ) { Text("Revoke Kit") }
+                modifier = Modifier.weight(1f).height(48.dp),
+             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Revoke Kit") }
         }
         kit?.let { g ->
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
@@ -634,8 +634,8 @@ fun LockedShamirRecoveryScreen(
                 }
             },
             enabled = shares.size >= 2,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Recover & Unlock") }
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Recover & Unlock") }
     }
 }
 
@@ -706,8 +706,8 @@ fun DuressSetupScreen(
                         msg = t.message
                     } finally { c.fill(0); d.fill(0) }
                 },
-                modifier = Modifier.weight(1f),
-            ) { Text("Configure") }
+                modifier = Modifier.weight(1f).height(48.dp),
+             shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Configure") }
             if (configured) {
                 OutlinedButton(
                     onClick = {
@@ -719,8 +719,8 @@ fun DuressSetupScreen(
                             msg = t.message
                         } finally { c.fill(0) }
                     },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Disable") }
+                    modifier = Modifier.weight(1f).height(48.dp),
+                 shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Disable") }
             }
         }
         msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
@@ -783,8 +783,8 @@ fun ProfilesScreen(
                     .onSuccess { newName = ""; reload(); msg = "Profile created." }
                     .onFailure { msg = it.message }
             },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Create Profile") }
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Create Profile") }
         msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
     }
 }
@@ -848,8 +848,8 @@ fun PepperExportScreen(
         }
         Button(
             onClick = { showExportAuth = true },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Verify & Export pepper.key") }
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),) { Text("Verify & Export pepper.key") }
         msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
     }
 

@@ -36,6 +36,8 @@ use zeroize::Zeroizing;
 
 pub mod android_tls;
 mod autofill_ops;
+mod behavior_ops;
+mod export_ops;
 mod lifecycle_ops;
 pub mod qr_decode;
 mod qsafe_ops;
@@ -49,20 +51,22 @@ mod vault_ops;
 pub use types::{
     AuditEventItemView, AuditListView, AuthStatusView, AutofillMatchItem, AutofillMatchResult,
     AutofillRevealBytes, AutofillTargetRequest, BackupCodeBytes, BackupPlatformView,
-    BiometricSlotView, BootstrapResultView, BreachCheckView, CardDetailBytes, CardInputBytes,
-    CrashReportView, CreatedShareResultBytes, CustomFieldInputBytes, CustomFieldView,
-    CustomTrustedBrowserView, DecodedQrResult, GeneratedRecoveryCodesBytes,
-    GeneratedShamirKitBytes, IdentityDetailBytes, LiveTotpView, LocalBackupResult,
-    MobileEngineConstants, MobileError, MobileUnlockOutcome, NetworkActivityView, NoteDetailBytes,
-    OfflineNotePolishView, OfflinePasswordAdviceView, OfflineSecurityAuditView, PairedDeviceView,
-    PasswordDetailBytes, PasswordHistoryMetaView, PasswordInputBytes, PasswordSummaryView,
-    PhishingFindingView, PhishingReportView, PqbakMergeResult, ProfileSummaryView,
-    QrSyncPayloadView, QsafeBinaryPeekView, QsafeEntryView, QsafeIntegrityView, QsafeSummaryView,
-    QsafeTextPreviewView, QsafeUnlockOutcome, RecoveryCodeStatusView, RotatedOtpBytes,
-    RotationResultView, SafeFdEntry, SettingsOverviewView, ShamirStatusView, ShareEntryView,
-    ShareStatusView, StrengthReportView, SyncOverviewView, SyncSummary, SyncthingStatusView,
-    SyncthingSyncResult, TotpEntryView, TrashEntryView, TwofaEnrollmentBytes, TwofaStatusView,
-    UpdateVerifyResult, VaultHealthView, VaultItemSummaryView, WeakPasswordIssueView,
+    BehaviorDecisionView, BehaviorStatusView, BehaviorWindowInput, BiometricSlotView,
+    BootstrapResultView, BreachCheckView, CardDetailBytes, CardInputBytes, CrashReportView,
+    CreatedShareResultBytes, CustomFieldInputBytes, CustomFieldView, CustomTrustedBrowserView,
+    DecodedQrResult, DecryptExportPreview, ExportBytesResult, ExportSelectionInput,
+    GeneratedRecoveryCodesBytes, GeneratedShamirKitBytes, IdentityDetailBytes, LiveTotpView,
+    LocalBackupResult, MobileEngineConstants, MobileError, MobileUnlockOutcome,
+    NetworkActivityView, NoteDetailBytes, OfflineNotePolishView, OfflinePasswordAdviceView,
+    OfflineSecurityAuditView, PairedDeviceView, PasswordDetailBytes, PasswordHistoryMetaView,
+    PasswordInputBytes, PasswordSummaryView, PhishingFindingView, PhishingReportView,
+    PqbakMergeResult, ProfileSummaryView, QrSyncPayloadView, QsafeBinaryPeekView, QsafeEntryView,
+    QsafeIntegrityView, QsafeSummaryView, QsafeTextPreviewView, QsafeUnlockOutcome,
+    RecoveryCodeStatusView, RemoteUpdateCheckView, RotatedOtpBytes, RotationResultView,
+    SafeFdEntry, SettingsOverviewView, ShamirStatusView, ShareEntryView, ShareStatusView,
+    StrengthReportView, SyncOverviewView, SyncSummary, SyncthingStatusView, SyncthingSyncResult,
+    TotpEntryView, TrashEntryView, TwofaEnrollmentBytes, TwofaStatusView, UpdateVerifyResult,
+    VaultHealthView, VaultItemSummaryView, WeakPasswordIssueView,
 };
 
 uniffi::setup_scaffolding!();
@@ -94,6 +98,7 @@ pub struct MobileVaultEngine {
     last_activity_unix: AtomicU64,
     active_sync_cancel: Mutex<Option<Arc<AtomicBool>>>,
     bio_reauth_permit: Mutex<Option<(u64, Instant)>>,
+    behavioral: Mutex<Option<apm_services::behavioral_guard::BehavioralRuntime>>,
     runtime: OnceLock<tokio::runtime::Runtime>,
 }
 
@@ -199,6 +204,7 @@ impl MobileVaultEngine {
     }
 
     fn replace_session(&self, session: VaultSession) -> Result<u64, MobileError> {
+        let rt = behavior_ops::init_runtime(&session);
         let next_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         let mut guard = self.session.write().map_err(|_| MobileError::Internal {
             msg: "session write lock poisoned".into(),
@@ -207,6 +213,9 @@ impl MobileVaultEngine {
             epoch: next_epoch,
             session,
         });
+        if let Ok(mut bguard) = self.behavioral.lock() {
+            *bguard = Some(rt);
+        }
         self.touch_activity();
         Ok(next_epoch)
     }
@@ -282,6 +291,7 @@ impl MobileVaultEngine {
             last_activity_unix: AtomicU64::new(unix_now().max(0) as u64),
             active_sync_cancel: Mutex::new(None),
             bio_reauth_permit: Mutex::new(None),
+            behavioral: Mutex::new(None),
             runtime: OnceLock::new(),
         }))
     }
@@ -422,6 +432,9 @@ impl MobileVaultEngine {
         self.cancel_active_sync();
         self.qsafe_lock_all();
         self.clear_bio_permit();
+        if let Ok(mut bguard) = self.behavioral.lock() {
+            *bguard = None;
+        }
         self.session_epoch.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = self.session.write() {
             *guard = None;
@@ -2355,6 +2368,173 @@ impl MobileVaultEngine {
             &signed_json,
             &sig_b64,
             &pinned_ed25519_pk_b64,
+        )
+    }
+
+    // ==================== WAVE 4-5: EXPORT/DECRYPT (`#6`), BEHAVIOR (`#7`), UPDATER (`#10`) ====================
+
+    pub fn export_vault_encrypted(
+        &self,
+        expected_epoch: u64,
+        master_password_utf8: Vec<u8>,
+        file_password_utf8: Vec<u8>,
+        format: String,
+        selection: ExportSelectionInput,
+    ) -> Result<ExportBytesResult, MobileError> {
+        let cache_dir = self.app_files_dir.join("export_tmp");
+        self.with_unlocked(expected_epoch, |s| {
+            export_ops::export_vault_encrypted_bytes(
+                s,
+                &cache_dir,
+                master_password_utf8,
+                file_password_utf8,
+                &format,
+                selection,
+            )
+        })
+    }
+
+    pub fn decrypt_export_preview(
+        &self,
+        encrypted_bytes: Vec<u8>,
+        file_password_utf8: Vec<u8>,
+    ) -> Result<DecryptExportPreview, MobileError> {
+        let guard = self.session.read().map_err(|_| MobileError::Internal {
+            msg: "session read lock poisoned".into(),
+        })?;
+        let sess_opt = guard.as_ref().map(|a| &a.session);
+        export_ops::decrypt_export_bytes(sess_opt, encrypted_bytes, file_password_utf8)
+    }
+
+    pub fn behavior_status(&self, expected_epoch: u64) -> Result<BehaviorStatusView, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            let bguard = self.behavioral.lock().map_err(|_| MobileError::Internal {
+                msg: "behavioral lock poisoned".into(),
+            })?;
+            let Some(rt) = bguard.as_ref() else {
+                return Err(MobileError::VaultLocked);
+            };
+            Ok(behavior_ops::get_status(s, rt))
+        })
+    }
+
+    pub fn behavior_set_mode(
+        &self,
+        expected_epoch: u64,
+        mode: String,
+        master_password_utf8: Vec<u8>,
+    ) -> Result<BehaviorStatusView, MobileError> {
+        let bio_ok = master_password_utf8.is_empty() && self.take_valid_bio_permit(expected_epoch);
+        self.with_unlocked(expected_epoch, |s| {
+            let mut bguard = self.behavioral.lock().map_err(|_| MobileError::Internal {
+                msg: "behavioral lock poisoned".into(),
+            })?;
+            let Some(rt) = bguard.as_mut() else {
+                return Err(MobileError::VaultLocked);
+            };
+            behavior_ops::set_mode(s, rt, &mode, master_password_utf8, bio_ok)
+        })
+    }
+
+    pub fn behavior_record_window(
+        &self,
+        expected_epoch: u64,
+        window: BehaviorWindowInput,
+    ) -> Result<BehaviorDecisionView, MobileError> {
+        let decision = self.with_unlocked(expected_epoch, |s| {
+            let mut bguard = self.behavioral.lock().map_err(|_| MobileError::Internal {
+                msg: "behavioral lock poisoned".into(),
+            })?;
+            let Some(rt) = bguard.as_mut() else {
+                return Err(MobileError::VaultLocked);
+            };
+            behavior_ops::record_window(s, rt, window)
+        })?;
+        if decision.action == "lock" {
+            self.lock_vault();
+        }
+        Ok(decision)
+    }
+
+    pub fn behavior_record_secret_access(
+        &self,
+        expected_epoch: u64,
+        item_id: i64,
+    ) -> Result<(), MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            let mut bguard = self.behavioral.lock().map_err(|_| MobileError::Internal {
+                msg: "behavioral lock poisoned".into(),
+            })?;
+            if let Some(rt) = bguard.as_mut() {
+                behavior_ops::record_secret_access(s, rt, item_id);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn behavior_resolve_stepup(
+        &self,
+        expected_epoch: u64,
+        master_password_utf8: Vec<u8>,
+    ) -> Result<BehaviorStatusView, MobileError> {
+        let bio_ok = master_password_utf8.is_empty() && self.take_valid_bio_permit(expected_epoch);
+        self.with_unlocked(expected_epoch, |s| {
+            let mut bguard = self.behavioral.lock().map_err(|_| MobileError::Internal {
+                msg: "behavioral lock poisoned".into(),
+            })?;
+            let Some(rt) = bguard.as_mut() else {
+                return Err(MobileError::VaultLocked);
+            };
+            behavior_ops::resolve_stepup(s, rt, master_password_utf8, bio_ok)
+        })
+    }
+
+    pub fn behavior_reset_profile(
+        &self,
+        expected_epoch: u64,
+        master_password_utf8: Vec<u8>,
+    ) -> Result<BehaviorStatusView, MobileError> {
+        let bio_ok = master_password_utf8.is_empty() && self.take_valid_bio_permit(expected_epoch);
+        self.with_unlocked(expected_epoch, |s| {
+            let mut bguard = self.behavioral.lock().map_err(|_| MobileError::Internal {
+                msg: "behavioral lock poisoned".into(),
+            })?;
+            let Some(rt) = bguard.as_mut() else {
+                return Err(MobileError::VaultLocked);
+            };
+            behavior_ops::reset_profile(s, rt, master_password_utf8, bio_ok)
+        })
+    }
+
+    pub fn check_github_mobile_update(
+        &self,
+        current_version_code: u64,
+        pinned_ed25519_pk_b64: String,
+    ) -> Result<RemoteUpdateCheckView, MobileError> {
+        let rt = self.ensure_runtime()?;
+        utilities_ops::check_github_mobile_update(
+            &self.net_guard,
+            &self.local_state,
+            rt,
+            current_version_code,
+            &pinned_ed25519_pk_b64,
+        )
+    }
+
+    pub fn download_and_verify_update_apk(
+        &self,
+        download_url: String,
+        expected_sha256: String,
+        dest_path: String,
+    ) -> Result<u64, MobileError> {
+        let rt = self.ensure_runtime()?;
+        utilities_ops::download_and_verify_update_apk(
+            &self.net_guard,
+            &self.local_state,
+            rt,
+            &download_url,
+            &expected_sha256,
+            &dest_path,
         )
     }
 
