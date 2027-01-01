@@ -2511,7 +2511,7 @@ impl MobileVaultEngine {
         current_version_code: u64,
         pinned_ed25519_pk_b64: String,
     ) -> Result<RemoteUpdateCheckView, MobileError> {
-        let rt = self.ensure_runtime()?;
+        let rt = self.lazy_runtime()?;
         utilities_ops::check_github_mobile_update(
             &self.net_guard,
             &self.local_state,
@@ -2527,7 +2527,7 @@ impl MobileVaultEngine {
         expected_sha256: String,
         dest_path: String,
     ) -> Result<u64, MobileError> {
-        let rt = self.ensure_runtime()?;
+        let rt = self.lazy_runtime()?;
         utilities_ops::download_and_verify_update_apk(
             &self.net_guard,
             &self.local_state,
