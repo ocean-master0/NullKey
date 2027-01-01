@@ -20,7 +20,7 @@ pub enum ServiceError {
     #[error("export error: {0}")]
     Export(String),
 
-    #[cfg(feature = "desktop-full")]
+    #[cfg(feature = "pdf-export")]
     #[error("PDF error: {0}")]
     Pdf(#[from] lopdf::Error),
 
