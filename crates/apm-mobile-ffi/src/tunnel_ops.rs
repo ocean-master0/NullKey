@@ -280,7 +280,7 @@ fn build_identity_item(session: &VaultSession, id: &str) -> Result<BundleItem, M
     let mut fields = Vec::new();
     let payload_raw = Zeroizing::new(ident.payload_json_utf8);
     if let Ok(payload) = serde_json::from_slice::<IdentityPayload>(&payload_raw) {
-        match payload {
+        match &payload {
             IdentityPayload::Wifi {
                 ssid,
                 security,
@@ -289,11 +289,23 @@ fn build_identity_item(session: &VaultSession, id: &str) -> Result<BundleItem, M
                 notes,
                 ..
             } => {
-                push_field(&mut fields, "ssid", "Wi-Fi SSID", ssid, false);
-                push_field(&mut fields, "security", "Security", security, false);
-                push_field(&mut fields, "password", "Wi-Fi Password", password, true);
-                push_field(&mut fields, "router", "Router URL", router_admin_url, false);
-                push_field(&mut fields, "notes", "Notes", notes, true);
+                push_field(&mut fields, "ssid", "Wi-Fi SSID", ssid.clone(), false);
+                push_field(&mut fields, "security", "Security", security.clone(), false);
+                push_field(
+                    &mut fields,
+                    "password",
+                    "Wi-Fi Password",
+                    password.clone(),
+                    true,
+                );
+                push_field(
+                    &mut fields,
+                    "router",
+                    "Router URL",
+                    router_admin_url.clone(),
+                    false,
+                );
+                push_field(&mut fields, "notes", "Notes", notes.clone(), true);
             }
             IdentityPayload::GovId {
                 full_name,
@@ -304,13 +316,31 @@ fn build_identity_item(session: &VaultSession, id: &str) -> Result<BundleItem, M
                 expiry_date,
                 notes,
             } => {
-                push_field(&mut fields, "name", "Full Name", full_name, false);
-                push_field(&mut fields, "type", "ID Type", id_type, false);
-                push_field(&mut fields, "number", "ID Number", id_number, true);
-                push_field(&mut fields, "country", "Country", issuing_country, false);
-                push_field(&mut fields, "issued", "Issue Date", issue_date, false);
-                push_field(&mut fields, "expiry", "Expiry Date", expiry_date, false);
-                push_field(&mut fields, "notes", "Notes", notes, true);
+                push_field(&mut fields, "name", "Full Name", full_name.clone(), false);
+                push_field(&mut fields, "type", "ID Type", id_type.clone(), false);
+                push_field(&mut fields, "number", "ID Number", id_number.clone(), true);
+                push_field(
+                    &mut fields,
+                    "country",
+                    "Country",
+                    issuing_country.clone(),
+                    false,
+                );
+                push_field(
+                    &mut fields,
+                    "issued",
+                    "Issue Date",
+                    issue_date.clone(),
+                    false,
+                );
+                push_field(
+                    &mut fields,
+                    "expiry",
+                    "Expiry Date",
+                    expiry_date.clone(),
+                    false,
+                );
+                push_field(&mut fields, "notes", "Notes", notes.clone(), true);
             }
             IdentityPayload::Passport {
                 full_name,
@@ -322,32 +352,50 @@ fn build_identity_item(session: &VaultSession, id: &str) -> Result<BundleItem, M
                 issuing_authority,
                 notes,
             } => {
-                push_field(&mut fields, "name", "Full Name", full_name, false);
+                push_field(&mut fields, "name", "Full Name", full_name.clone(), false);
                 push_field(
                     &mut fields,
                     "number",
                     "Passport Number",
-                    passport_number,
+                    passport_number.clone(),
                     true,
                 );
                 push_field(
                     &mut fields,
                     "nationality",
                     "Nationality",
-                    nationality,
+                    nationality.clone(),
                     false,
                 );
-                push_field(&mut fields, "dob", "Date of Birth", date_of_birth, true);
-                push_field(&mut fields, "issued", "Issue Date", issue_date, false);
-                push_field(&mut fields, "expiry", "Expiry Date", expiry_date, false);
+                push_field(
+                    &mut fields,
+                    "dob",
+                    "Date of Birth",
+                    date_of_birth.clone(),
+                    true,
+                );
+                push_field(
+                    &mut fields,
+                    "issued",
+                    "Issue Date",
+                    issue_date.clone(),
+                    false,
+                );
+                push_field(
+                    &mut fields,
+                    "expiry",
+                    "Expiry Date",
+                    expiry_date.clone(),
+                    false,
+                );
                 push_field(
                     &mut fields,
                     "authority",
                     "Authority",
-                    issuing_authority,
+                    issuing_authority.clone(),
                     false,
                 );
-                push_field(&mut fields, "notes", "Notes", notes, true);
+                push_field(&mut fields, "notes", "Notes", notes.clone(), true);
             }
             IdentityPayload::DriverLicense {
                 full_name,
@@ -358,19 +406,37 @@ fn build_identity_item(session: &VaultSession, id: &str) -> Result<BundleItem, M
                 expiry_date,
                 notes,
             } => {
-                push_field(&mut fields, "name", "Full Name", full_name, false);
+                push_field(&mut fields, "name", "Full Name", full_name.clone(), false);
                 push_field(
                     &mut fields,
                     "number",
                     "License Number",
-                    license_number,
+                    license_number.clone(),
                     true,
                 );
-                push_field(&mut fields, "class", "Class", class_code, false);
-                push_field(&mut fields, "region", "Region", state_or_region, false);
-                push_field(&mut fields, "issued", "Issue Date", issue_date, false);
-                push_field(&mut fields, "expiry", "Expiry Date", expiry_date, false);
-                push_field(&mut fields, "notes", "Notes", notes, true);
+                push_field(&mut fields, "class", "Class", class_code.clone(), false);
+                push_field(
+                    &mut fields,
+                    "region",
+                    "Region",
+                    state_or_region.clone(),
+                    false,
+                );
+                push_field(
+                    &mut fields,
+                    "issued",
+                    "Issue Date",
+                    issue_date.clone(),
+                    false,
+                );
+                push_field(
+                    &mut fields,
+                    "expiry",
+                    "Expiry Date",
+                    expiry_date.clone(),
+                    false,
+                );
+                push_field(&mut fields, "notes", "Notes", notes.clone(), true);
             }
             IdentityPayload::Address {
                 full_name,
@@ -385,17 +451,23 @@ fn build_identity_item(session: &VaultSession, id: &str) -> Result<BundleItem, M
                 email,
                 notes,
             } => {
-                push_field(&mut fields, "name", "Full Name", full_name, false);
-                push_field(&mut fields, "company", "Company", company, false);
-                push_field(&mut fields, "line1", "Address Line 1", line1, false);
-                push_field(&mut fields, "line2", "Address Line 2", line2, false);
-                push_field(&mut fields, "city", "City", city, false);
-                push_field(&mut fields, "state", "State", state, false);
-                push_field(&mut fields, "postal", "Postal Code", postal_code, false);
-                push_field(&mut fields, "country", "Country", country, false);
-                push_field(&mut fields, "phone", "Phone", phone, true);
-                push_field(&mut fields, "email", "Email", email, false);
-                push_field(&mut fields, "notes", "Notes", notes, true);
+                push_field(&mut fields, "name", "Full Name", full_name.clone(), false);
+                push_field(&mut fields, "company", "Company", company.clone(), false);
+                push_field(&mut fields, "line1", "Address Line 1", line1.clone(), false);
+                push_field(&mut fields, "line2", "Address Line 2", line2.clone(), false);
+                push_field(&mut fields, "city", "City", city.clone(), false);
+                push_field(&mut fields, "state", "State", state.clone(), false);
+                push_field(
+                    &mut fields,
+                    "postal",
+                    "Postal Code",
+                    postal_code.clone(),
+                    false,
+                );
+                push_field(&mut fields, "country", "Country", country.clone(), false);
+                push_field(&mut fields, "phone", "Phone", phone.clone(), true);
+                push_field(&mut fields, "email", "Email", email.clone(), false);
+                push_field(&mut fields, "notes", "Notes", notes.clone(), true);
             }
         }
     }
@@ -1046,14 +1118,13 @@ pub fn encode_qr_matrix(content_utf8: Vec<u8>) -> Result<QrMatrixView, MobileErr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apm_core::config::AppConfig;
     use apm_core::passwords::save_password;
     use tempfile::TempDir;
     use wasm_share::decrypt_share_blob_v2_hkdf;
 
     fn test_session() -> (TempDir, VaultSession) {
         let dir = TempDir::new().unwrap();
-        let cfg = AppConfig::for_data_dir(dir.path().to_path_buf());
+        let cfg = crate::lifecycle_ops::config_for_profile(dir.path(), "default");
         cfg.paths.ensure_dirs().unwrap();
         let sess = VaultSession::create_new_mobile(&cfg, "M4st3r#Vault!2027").unwrap();
         (dir, sess)
