@@ -258,6 +258,57 @@ impl MobileVaultEngine {
         }
         Ok(None)
     }
+
+    fn finalize_unlock_session(
+        &self,
+        session: VaultSession,
+        migrated_to_v3: bool,
+        kdf_warn: Option<u32>,
+        allow_bypass_totp: bool,
+    ) -> Result<MobileUnlockOutcome, MobileError> {
+        let mut totp_svc = apm_services::twofa::TwoFactorService::new();
+        let totp_enabled = !session.is_duress
+            && !allow_bypass_totp
+            && totp_svc
+                .load(&session.db, session.dek())
+                .map(|st| st.enabled)
+                .unwrap_or(false);
+        let pq_fp_sha3 = session.keys().signing_fingerprint_v2();
+        let legacy_fp = session.pq_fingerprint();
+        if totp_enabled {
+            let pending_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut pguard = self
+                .pending_twofa
+                .write()
+                .map_err(|_| MobileError::Internal {
+                    msg: "pending 2FA lock poisoned".into(),
+                })?;
+            *pguard = Some(PendingTwoFa {
+                pending_epoch,
+                session,
+                totp: totp_svc,
+                migrated_to_v3,
+                kdf_warning: kdf_warn,
+            });
+            return Ok(MobileUnlockOutcome {
+                session_epoch: pending_epoch,
+                requires_totp_step2: true,
+                pq_fingerprint_sha3: pq_fp_sha3,
+                legacy_pq_fingerprint: legacy_fp,
+                kdf_memory_warning_kib: kdf_warn,
+                migrated_to_v3,
+            });
+        }
+        let epoch = self.replace_session(session)?;
+        Ok(MobileUnlockOutcome {
+            session_epoch: epoch,
+            requires_totp_step2: false,
+            pq_fingerprint_sha3: pq_fp_sha3,
+            legacy_pq_fingerprint: legacy_fp,
+            kdf_memory_warning_kib: kdf_warn,
+            migrated_to_v3,
+        })
+    }
 }
 
 #[uniffi::export]
@@ -367,57 +418,6 @@ impl MobileVaultEngine {
             legacy_pq_fingerprint: legacy_fp,
             kdf_memory_warning_kib: None,
             migrated_to_v3: true,
-        })
-    }
-
-    fn finalize_unlock_session(
-        &self,
-        session: VaultSession,
-        migrated_to_v3: bool,
-        kdf_warn: Option<u32>,
-        allow_bypass_totp: bool,
-    ) -> Result<MobileUnlockOutcome, MobileError> {
-        let mut totp_svc = apm_services::twofa::TwoFactorService::new();
-        let totp_enabled = !session.is_duress
-            && !allow_bypass_totp
-            && totp_svc
-                .load(&session.db, session.dek())
-                .map(|st| st.enabled)
-                .unwrap_or(false);
-        let pq_fp_sha3 = session.keys().signing_fingerprint_v2();
-        let legacy_fp = session.pq_fingerprint();
-        if totp_enabled {
-            let pending_epoch = self.session_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            let mut pguard = self
-                .pending_twofa
-                .write()
-                .map_err(|_| MobileError::Internal {
-                    msg: "pending 2FA lock poisoned".into(),
-                })?;
-            *pguard = Some(PendingTwoFa {
-                pending_epoch,
-                session,
-                totp: totp_svc,
-                migrated_to_v3,
-                kdf_warning: kdf_warn,
-            });
-            return Ok(MobileUnlockOutcome {
-                session_epoch: pending_epoch,
-                requires_totp_step2: true,
-                pq_fingerprint_sha3: pq_fp_sha3,
-                legacy_pq_fingerprint: legacy_fp,
-                kdf_memory_warning_kib: kdf_warn,
-                migrated_to_v3,
-            });
-        }
-        let epoch = self.replace_session(session)?;
-        Ok(MobileUnlockOutcome {
-            session_epoch: epoch,
-            requires_totp_step2: false,
-            pq_fingerprint_sha3: pq_fp_sha3,
-            legacy_pq_fingerprint: legacy_fp,
-            kdf_memory_warning_kib: kdf_warn,
-            migrated_to_v3,
         })
     }
 
