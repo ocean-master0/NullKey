@@ -6,6 +6,7 @@ members = [
     "crates/apm-services",
     "crates/wasm-share",
     "crates/apm-share-relay",
+    "crates/apm-cf-tunnel",
     "crates/apm-gateway",
     "crates/apm-cli",
     "crates/apm-ui/src-tauri",

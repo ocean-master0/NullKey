@@ -12,6 +12,7 @@ on:
       - "crates/apm-services/**"
       - "crates/wasm-share/**"
       - "crates/apm-share-relay/**"
+      - "crates/apm-cf-tunnel/**"
       - "crates/apm-mobile-ffi/**"
       - "Mobile_app/android/**"
       - ".github/workflows/mobile-android.yml"
@@ -24,6 +25,7 @@ on:
       - "crates/apm-services/**"
       - "crates/wasm-share/**"
       - "crates/apm-share-relay/**"
+      - "crates/apm-cf-tunnel/**"
       - "crates/apm-mobile-ffi/**"
       - "Mobile_app/android/**"
       - ".github/workflows/mobile-android.yml"
@@ -61,15 +63,17 @@ jobs:
           cargo clippy -p apm-services --no-default-features --features mobile --all-targets -- -D warnings
           cargo clippy -p apm-mobile-ffi --all-targets -- -D warnings
           cargo clippy -p apm-share-relay --all-targets -- -D warnings
+          cargo clippy -p apm-cf-tunnel --all-targets -- -D warnings
           cargo clippy -p wasm-share --all-targets -- -D warnings
 
-      - name: Run Rust unit tests (crypto, core sync_delta/sync_merge/full_rotation, mobile services, wasm-share, relay, FFI)
+      - name: Run Rust unit tests (crypto, core sync_delta/sync_merge/full_rotation, mobile services, wasm-share, relay, cf-tunnel, FFI)
         run: |
           cargo test -p apm-crypto
           cargo test -p apm-core -- sync_delta sync_merge full_rotation recovery_codes local_state
           cargo test -p apm-services --no-default-features --features mobile --lib
           cargo test -p wasm-share
           cargo test -p apm-share-relay
+          cargo test -p apm-cf-tunnel
           cargo test -p apm-mobile-ffi
 
   fdroid-offline-repro-check:
