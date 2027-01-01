@@ -299,9 +299,11 @@ dependencies = [
 name = "apm-mobile-ffi"
 version = "2.3.3"
 dependencies = [
+ "apm-cf-tunnel",
  "apm-core",
  "apm-crypto",
  "apm-services",
+ "apm-share-relay",
  "base64 0.23.1",
  "chrono",
  "ed25519-dalek",
