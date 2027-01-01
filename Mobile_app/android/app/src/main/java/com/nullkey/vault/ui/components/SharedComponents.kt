@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
@@ -179,7 +180,7 @@ fun NkOutlinedButton(
 }
 
 enum class MainTab(val label: String, val icon: ImageVector) {
-    VAULT("Vault", Icons.Rounded.Lock),
+    VAULT("Vault", Icons.Rounded.Inventory2),
     TOTP("TOTP", Icons.Rounded.Key),
     SECURITY("Security", Icons.Rounded.Security),
     SETTINGS("Settings", Icons.Rounded.Settings),
@@ -980,17 +981,19 @@ fun SensitiveActionAuthSheet(
 }
 
 /**
- * Floating 4-tab Pixel pill bottom bar for compact phones.
+ * Floating 4-tab + instant Lock & Clear Clipboard Pixel pill bottom bar.
+ * Uses equal `weight(1f)` slots so all 5 items never overlap even on compact 360dp phones.
  */
 @Composable
 fun FloatingPillBottomBar(
     selected: MainTab,
     onSelect: (MainTab) -> Unit,
+    onLockNow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         modifier = modifier
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 12.dp, vertical = 12.dp)
             .fillMaxWidth(),
         shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -999,29 +1002,33 @@ fun FloatingPillBottomBar(
     ) {
         Row(
             modifier = Modifier
-                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
                 .fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MainTab.entries.forEach { tab ->
                 val isSelected = tab == selected
                 Surface(
                     onClick = { onSelect(tab) },
+                    modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(24.dp),
                     color = if (isSelected) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
+                        Color.Transparent
                     },
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
+                            modifier = Modifier.size(22.dp),
                             tint = if (isSelected) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -1033,6 +1040,9 @@ fun FloatingPillBottomBar(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             color = if (isSelected) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -1040,6 +1050,44 @@ fun FloatingPillBottomBar(
                             },
                         )
                     }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(28.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            )
+            Surface(
+                onClick = onLockNow,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "Lock Vault Now and Clear Clipboard" },
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Lock",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
         }
@@ -1053,6 +1101,7 @@ fun FloatingPillBottomBar(
 fun AdaptiveNavRail(
     selected: MainTab,
     onSelect: (MainTab) -> Unit,
+    onLockNow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavigationRail(
@@ -1068,6 +1117,33 @@ fun AdaptiveNavRail(
                 label = { Text(tab.label) },
             )
         }
+        Spacer(modifier = Modifier.weight(1f))
+        HorizontalDivider(
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .width(36.dp),
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        )
+        NavigationRailItem(
+            selected = false,
+            onClick = onLockNow,
+            icon = {
+                Icon(
+                    Icons.Rounded.Lock,
+                    contentDescription = "Lock Vault Now and Clear Clipboard",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            label = {
+                Text(
+                    "Lock",
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+        )
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 

@@ -370,23 +370,16 @@ impl MobileVaultEngine {
         })
     }
 
-    pub fn unlock_vault(
+    fn finalize_unlock_session(
         &self,
-        master_password: Vec<u8>,
+        session: VaultSession,
+        migrated_to_v3: bool,
+        kdf_warn: Option<u32>,
+        allow_bypass_totp: bool,
     ) -> Result<MobileUnlockOutcome, MobileError> {
-        let pw = secret_utf8(master_password)?;
-        let cfg = self.active_config();
-        let kdf_warn = self.check_kdf_memory_policy(&cfg)?;
-        let session = VaultSession::unlock(&cfg, &pw)?;
-        let device_id = self.local_state.get_or_create_device_id()?;
-        let prev_ver = session.db.schema_version()?;
-        let mut migrated_to_v3 = false;
-        if prev_ver < SYNC_SCHEMA_VERSION {
-            migrate_db_to_v3_sync_schema(&session.db, session.dek(), &device_id)?;
-            migrated_to_v3 = true;
-        }
         let mut totp_svc = apm_services::twofa::TwoFactorService::new();
         let totp_enabled = !session.is_duress
+            && !allow_bypass_totp
             && totp_svc
                 .load(&session.db, session.dek())
                 .map(|st| st.enabled)
@@ -426,6 +419,24 @@ impl MobileVaultEngine {
             kdf_memory_warning_kib: kdf_warn,
             migrated_to_v3,
         })
+    }
+
+    pub fn unlock_vault(
+        &self,
+        master_password: Vec<u8>,
+    ) -> Result<MobileUnlockOutcome, MobileError> {
+        let pw = secret_utf8(master_password)?;
+        let cfg = self.active_config();
+        let kdf_warn = self.check_kdf_memory_policy(&cfg)?;
+        let session = VaultSession::unlock(&cfg, &pw)?;
+        let device_id = self.local_state.get_or_create_device_id()?;
+        let prev_ver = session.db.schema_version()?;
+        let mut migrated_to_v3 = false;
+        if prev_ver < SYNC_SCHEMA_VERSION {
+            migrate_db_to_v3_sync_schema(&session.db, session.dek(), &device_id)?;
+            migrated_to_v3 = true;
+        }
+        self.finalize_unlock_session(session, migrated_to_v3, kdf_warn, false)
     }
 
     pub fn lock_vault(&self) {
@@ -1141,17 +1152,14 @@ impl MobileVaultEngine {
     ) -> Result<MobileUnlockOutcome, MobileError> {
         let cfg = self.active_config();
         let (session, bypass_totp) = vault_ops::unlock_bio_slot(&cfg, &slot_id, raw_hw_secret)?;
-        let pq_fp_sha3 = session.keys().signing_fingerprint_v2();
-        let legacy_fp = session.pq_fingerprint();
-        let epoch = self.replace_session(session)?;
-        Ok(MobileUnlockOutcome {
-            session_epoch: epoch,
-            requires_totp_step2: !bypass_totp,
-            pq_fingerprint_sha3: pq_fp_sha3,
-            legacy_pq_fingerprint: legacy_fp,
-            kdf_memory_warning_kib: None,
-            migrated_to_v3: false,
-        })
+        let device_id = self.local_state.get_or_create_device_id()?;
+        let prev_ver = session.db.schema_version()?;
+        let mut migrated_to_v3 = false;
+        if prev_ver < SYNC_SCHEMA_VERSION {
+            migrate_db_to_v3_sync_schema(&session.db, session.dek(), &device_id)?;
+            migrated_to_v3 = true;
+        }
+        self.finalize_unlock_session(session, migrated_to_v3, None, bypass_totp)
     }
 
     pub fn revoke_biometric_slot(
@@ -2591,8 +2599,74 @@ mod tests {
             Err(MobileError::VaultLocked)
         ));
 
-        let unlocked = engine.unlock_vault(pw).unwrap();
+        let unlocked = engine.unlock_vault(pw.clone()).unwrap();
         assert!(unlocked.session_epoch > created.session_epoch);
         assert!(!unlocked.migrated_to_v3);
+
+        // Regression test: biometric unlock with bypass_totp=false MUST NOT prompt Step-2 2FA
+        // when login 2FA is NOT enabled on the vault.
+        let raw_hw = vec![0x7Au8; 32];
+        let slot_id = engine
+            .enroll_biometric_slot(
+                unlocked.session_epoch,
+                pw.clone(),
+                raw_hw.clone(),
+                "Test Sensor".into(),
+                false,
+            )
+            .unwrap();
+        engine.lock_vault();
+        let bio_no_2fa = engine
+            .unlock_with_biometric_secret(slot_id.clone(), raw_hw.clone())
+            .unwrap();
+        assert!(!bio_no_2fa.requires_totp_step2);
+        assert!(engine.is_unlocked());
+
+        // With 2FA enabled & bypass_totp=false, biometric unlock MUST hold session in pending_twofa
+        // (never unlocked in RAM!) and accept emergency recovery code cleanly.
+        let enroll = engine
+            .twofa_begin_enroll(bio_no_2fa.session_epoch, pw.clone(), "owner".into())
+            .unwrap();
+        let secret_b32 = String::from_utf8(enroll.secret_base32_utf8).unwrap();
+        let code = apm_services::twofa::generate_totp_at(&secret_b32, unix_now() as u64).unwrap();
+        assert!(
+            engine
+                .twofa_verify_enable(bio_no_2fa.session_epoch, code.into_bytes())
+                .unwrap()
+        );
+        let rec_codes = engine
+            .twofa_recovery_generate(bio_no_2fa.session_epoch, pw.clone(), 4)
+            .unwrap();
+        let one_code = rec_codes.codes_utf8[0].clone();
+
+        engine.lock_vault();
+        let bio_2fa = engine
+            .unlock_with_biometric_secret(slot_id.clone(), raw_hw.clone())
+            .unwrap();
+        assert!(bio_2fa.requires_totp_step2);
+        assert!(!engine.is_unlocked());
+        let step2_ok = engine
+            .twofa_recovery_verify_login(bio_2fa.session_epoch, one_code)
+            .unwrap();
+        assert!(!step2_ok.requires_totp_step2);
+        assert!(engine.is_unlocked());
+
+        // With 2FA enabled & bypass_totp=true, biometric unlock skips Step-2 directly.
+        let raw_hw_bypass = vec![0x7Bu8; 32];
+        let bypass_slot = engine
+            .enroll_biometric_slot(
+                step2_ok.session_epoch,
+                pw,
+                raw_hw_bypass.clone(),
+                "Bypass Sensor".into(),
+                true,
+            )
+            .unwrap();
+        engine.lock_vault();
+        let bio_bypass = engine
+            .unlock_with_biometric_secret(bypass_slot, raw_hw_bypass)
+            .unwrap();
+        assert!(!bio_bypass.requires_totp_step2);
+        assert!(engine.is_unlocked());
     }
 }

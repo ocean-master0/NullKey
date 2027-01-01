@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -38,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,6 +56,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nullkey.vault.AppContainer
 import com.nullkey.vault.ui.components.PasswordGeneratorSheet
@@ -59,6 +64,7 @@ import com.nullkey.vault.ui.components.SecretRevealRow
 import com.nullkey.vault.ui.components.SecureModalDialog
 import com.nullkey.vault.ui.components.SecurePasswordField
 import com.nullkey.vault.ui.components.bringIntoViewOnFocus
+import com.nullkey.vault.ui.components.cleanUserMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -86,12 +92,15 @@ fun VaultHomeScreen(
     epoch: ULong,
     strictOffline: Boolean,
     captureProtection: Boolean,
+    listState: LazyListState = rememberLazyListState(),
+    selectedCategory: String = "all",
+    onSelectedCategoryChange: (String) -> Unit = {},
+    query: String = "",
+    onQueryChange: (String) -> Unit = {},
     onOpenDetail: (VaultItemSummaryView) -> Unit,
     onOpenCreate: (String) -> Unit,
     onOpenTrash: () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("all") }
     var allItems by remember { mutableStateOf<List<VaultItemSummaryView>>(emptyList()) }
     var showCreatePicker by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -158,7 +167,7 @@ fun VaultHomeScreen(
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = onQueryChange,
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 placeholder = { Text("Search vault...") },
                 singleLine = true,
@@ -183,7 +192,7 @@ fun VaultHomeScreen(
                 ).forEach { (key, label) ->
                     FilterChip(
                         selected = selectedCategory == key,
-                        onClick = { selectedCategory = key },
+                        onClick = { onSelectedCategoryChange(key) },
                         label = { Text("$label (${counts[key] ?: 0})") },
                     )
                 }
@@ -218,6 +227,7 @@ fun VaultHomeScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
@@ -518,9 +528,89 @@ fun CreateEditItemScreen(
     var expMonth by remember { mutableStateOf("12") }
     var expYear by remember { mutableStateOf("2029") }
     var cvv by remember { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
+    var loadingExisting by remember(existing?.category, existing?.rowId) {
+        mutableStateOf(existing != null && category in setOf("password", "card", "note"))
+    }
+    var loadFailed by remember(existing?.category, existing?.rowId) { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var breachNote by remember { mutableStateOf<String?>(null) }
     var showGenerator by remember { mutableStateOf(false) }
+
+    LaunchedEffect(epoch, existing?.category, existing?.rowId) {
+        val target = existing ?: return@LaunchedEffect
+        if (category !in setOf("password", "card", "note")) {
+            loadingExisting = false
+            return@LaunchedEffect
+        }
+        loadingExisting = true
+        loadFailed = false
+        errorMsg = null
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                when (category) {
+                    "password" -> {
+                        val rowId = target.rowId.toLongOrNull()
+                            ?: error("Invalid password entry ID.")
+                        container.engine.revealPassword(epoch, rowId)
+                    }
+                    "card" -> container.engine.revealCard(epoch, target.rowId)
+                    "note" -> {
+                        val rowId = target.rowId.toLongOrNull()
+                            ?: error("Invalid note entry ID.")
+                        container.engine.revealNote(epoch, rowId)
+                    }
+                    else -> null
+                }
+            }
+        }
+        res.onSuccess { detail ->
+            when (detail) {
+                is PasswordDetailBytes -> {
+                    title = detail.website
+                    username = detail.username
+                    secret = detail.passwordUtf8.decodeToString()
+                    extra = detail.notesUtf8.decodeToString()
+                    detail.passwordUtf8.fill(0)
+                    detail.notesUtf8.fill(0)
+                    detail.totpConfigUtf8?.fill(0)
+                }
+                is CardDetailBytes -> {
+                    title = detail.title
+                    username = detail.cardholder
+                    secret = detail.numberUtf8.decodeToString()
+                    expMonth = detail.expMonth
+                    expYear = detail.expYear
+                    cvv = detail.cvvUtf8.decodeToString()
+                    pin = detail.pinUtf8.decodeToString()
+                    extra = detail.notesUtf8.decodeToString()
+                    detail.numberUtf8.fill(0)
+                    detail.cvvUtf8.fill(0)
+                    detail.pinUtf8.fill(0)
+                    detail.notesUtf8.fill(0)
+                }
+                is NoteDetailBytes -> {
+                    title = detail.title
+                    secret = detail.contentUtf8.decodeToString()
+                    detail.contentUtf8.fill(0)
+                }
+            }
+            loadingExisting = false
+        }.onFailure { t ->
+            loadingExisting = false
+            loadFailed = true
+            errorMsg = t.cleanUserMessage("Failed decrypting existing entry. Saving is paused to protect your data.")
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            secret = ""
+            extra = ""
+            cvv = ""
+            pin = ""
+        }
+    }
 
     val strength = remember(secret, category) {
         if (category == "password" && secret.isNotEmpty()) {
@@ -546,6 +636,20 @@ fun CreateEditItemScreen(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
+        }
+
+        if (loadingExisting) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp)
+                Text(
+                    text = "Decrypting existing entry…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         OutlinedTextField(
@@ -589,7 +693,7 @@ fun CreateEditItemScreen(
                         onClick = { showGenerator = true },
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.weight(1f).height(48.dp),
-                    ) { Text("Generate Custom") }
+                    ) { Text("Generate", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     OutlinedButton(
                         onClick = {
                             if (secret.isEmpty()) return@OutlinedButton
@@ -605,19 +709,20 @@ fun CreateEditItemScreen(
                                         else if (!it.reachable) "HIBP unreachable."
                                         else "No known breach found."
                                     },
-                                    onFailure = { it.message ?: "Blocked by Strict Offline Mode" },
+                                    onFailure = { it.cleanUserMessage("Blocked by Strict Offline Mode") },
                                 )
                             }
                         },
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.weight(1f).height(48.dp),
-                    ) { Text("Check Leak") }
+                    ) { Text("Check Leak", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 breachNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 OutlinedTextField(
                     value = extra,
                     onValueChange = { extra = it },
                     label = { Text("Notes (optional)") },
+                    minLines = 2,
                     modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
                 )
             }
@@ -629,7 +734,14 @@ fun CreateEditItemScreen(
                     OutlinedTextField(value = expYear, onValueChange = { expYear = it }, label = { Text("YYYY") }, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = cvv, onValueChange = { cvv = it }, label = { Text("CVV") }, modifier = Modifier.weight(1f))
                 }
-                OutlinedTextField(value = extra, onValueChange = { extra = it }, label = { Text("Notes (optional)") }, modifier = Modifier.fillMaxWidth())
+                SecurePasswordField(
+                    value = pin,
+                    onValueChange = { pin = it },
+                    label = "PIN (optional)",
+                    imeAction = ImeAction.Next,
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                )
+                OutlinedTextField(value = extra, onValueChange = { extra = it }, label = { Text("Notes (optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus())
             }
             "note" -> {
                 OutlinedTextField(
@@ -659,6 +771,8 @@ fun CreateEditItemScreen(
             onClick = {
                 val secBytes = secret.encodeToByteArray()
                 val extraBytes = extra.encodeToByteArray()
+                val cvvBytes = cvv.encodeToByteArray()
+                val pinBytes = pin.encodeToByteArray()
                 try {
                     when (category) {
                         "password" -> container.engine.savePassword(
@@ -682,8 +796,8 @@ fun CreateEditItemScreen(
                                 numberUtf8 = secBytes.copyOf(),
                                 expMonth = expMonth.trim(),
                                 expYear = expYear.trim(),
-                                cvvUtf8 = cvv.encodeToByteArray(),
-                                pinUtf8 = ByteArray(0),
+                                cvvUtf8 = cvvBytes.copyOf(),
+                                pinUtf8 = pinBytes.copyOf(),
                                 notesUtf8 = extraBytes.copyOf(),
                                 overwrite = existing != null,
                             ),
@@ -702,12 +816,15 @@ fun CreateEditItemScreen(
                     }
                     onSaved()
                 } catch (t: Throwable) {
-                    errorMsg = t.message ?: "Failed saving entry"
+                    errorMsg = t.cleanUserMessage("Failed saving entry")
                 } finally {
                     secBytes.fill(0)
                     extraBytes.fill(0)
+                    cvvBytes.fill(0)
+                    pinBytes.fill(0)
                 }
             },
+            enabled = !loadingExisting && !loadFailed,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().height(48.dp),
         ) {

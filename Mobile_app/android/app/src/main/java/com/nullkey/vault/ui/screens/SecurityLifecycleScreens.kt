@@ -51,6 +51,7 @@ import com.nullkey.vault.AppContainer
 import com.nullkey.vault.ui.components.SecureModalDialog
 import com.nullkey.vault.ui.components.SecurePasswordField
 import com.nullkey.vault.ui.components.SensitiveActionAuthSheet
+import com.nullkey.vault.ui.components.cleanUserMessage
 import uniffi.apm_mobile_ffi.GeneratedRecoveryCodesBytes
 import uniffi.apm_mobile_ffi.GeneratedShamirKitBytes
 import uniffi.apm_mobile_ffi.ProfileSummaryView
@@ -122,7 +123,7 @@ fun Step2ChallengeScreen(
                     code = ""
                     onVerified(outcome.sessionEpoch)
                 } catch (t: Throwable) {
-                    errorMsg = t.message ?: "Verification failed"
+                    errorMsg = t.cleanUserMessage("Verification failed")
                 } finally {
                     bytes.fill(0)
                 }

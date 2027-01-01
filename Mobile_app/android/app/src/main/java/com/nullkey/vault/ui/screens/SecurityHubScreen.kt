@@ -1,5 +1,6 @@
 package com.nullkey.vault.ui.screens
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,11 +53,13 @@ import uniffi.apm_mobile_ffi.VaultHealthView
 fun SecurityHubScreen(
     container: AppContainer,
     epoch: ULong,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
     val settings by container.settings.collectAsState()
     var health by remember { mutableStateOf<VaultHealthView?>(null) }
     var audit by remember { mutableStateOf<AuditListView?>(null) }
     var netLogs by remember { mutableStateOf<List<NetworkActivityView>>(emptyList()) }
+    var loaded by remember(epoch) { mutableStateOf(false) }
     var phishingUrl by remember { mutableStateOf("") }
     var phishingReport by remember { mutableStateOf<PhishingReportView?>(null) }
     var pwPromptPurpose by remember { mutableStateOf<String?>(null) }
@@ -68,14 +71,27 @@ fun SecurityHubScreen(
             audit = container.engine.listAuditEvents(epoch, false, 30u)
             netLogs = container.engine.listNetworkActivity(epoch, 20u)
         }.onFailure { statusMsg = it.message }
+        loaded = true
     }
 
     LaunchedEffect(epoch) { reload() }
 
+    if (!loaded) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+        ) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("Security Hub", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

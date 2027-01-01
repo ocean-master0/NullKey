@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -142,6 +144,16 @@ class MainActivity : FragmentActivity() {
 
             var selectedTab by remember { mutableStateOf(MainTab.VAULT) }
             var overlay by remember { mutableStateOf<OverlayRoute?>(null) }
+            // Hoisted in-memory only (keyed by lock/profile epoch) so switching tabs or
+            // backing out of overlays/ItemDetail preserves exact scroll position without
+            // persisting vault search terms into Android SavedState Bundle.
+            val vaultListState = remember(isUnlocked, epoch) { LazyListState() }
+            val totpListState = remember(isUnlocked, epoch) { LazyListState() }
+            val securityScrollState = remember(isUnlocked, epoch) { ScrollState(0) }
+            val settingsScrollState = remember(isUnlocked, epoch) { ScrollState(0) }
+            var vaultCategory by remember(isUnlocked, epoch) { mutableStateOf("all") }
+            var vaultQuery by remember(isUnlocked, epoch) { mutableStateOf("") }
+            var totpSearch by remember(isUnlocked, epoch) { mutableStateOf("") }
             var pendingStep2Epoch by remember { mutableStateOf<ULong?>(null) }
             var pendingBootstrap by remember { mutableStateOf<BootstrapResultView?>(null) }
             var showTwofaDowngradeModal by remember { mutableStateOf(false) }
@@ -521,6 +533,11 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
                                 else -> {
+                                    val performLockNow = {
+                                        overlay = null
+                                        pendingStep2Epoch = null
+                                        container.lockVault()
+                                    }
                                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                                         val isWide = maxWidth >= 600.dp
                                         Row(modifier = Modifier.fillMaxSize()) {
@@ -528,6 +545,7 @@ class MainActivity : FragmentActivity() {
                                                 AdaptiveNavRail(
                                                     selected = selectedTab,
                                                     onSelect = { selectedTab = it },
+                                                    onLockNow = performLockNow,
                                                 )
                                             }
                                             Box(modifier = Modifier.weight(1f).fillMaxSize()) {
@@ -537,6 +555,11 @@ class MainActivity : FragmentActivity() {
                                                         epoch = epoch,
                                                         strictOffline = settings.strictOfflineMode,
                                                         captureProtection = settings.captureProtection,
+                                                        listState = vaultListState,
+                                                        selectedCategory = vaultCategory,
+                                                        onSelectedCategoryChange = { vaultCategory = it },
+                                                        query = vaultQuery,
+                                                        onQueryChange = { vaultQuery = it },
                                                         onOpenDetail = { overlay = OverlayRoute.Detail(it) },
                                                         onOpenCreate = { overlay = OverlayRoute.Edit(it, null) },
                                                         onOpenTrash = { overlay = OverlayRoute.Trash },
@@ -545,16 +568,21 @@ class MainActivity : FragmentActivity() {
                                                         container = container,
                                                         epoch = epoch,
                                                         captureProtection = settings.captureProtection,
+                                                        listState = totpListState,
+                                                        search = totpSearch,
+                                                        onSearchChange = { totpSearch = it },
                                                         onCopySensitive = ::copySensitive,
                                                         onOpenQrScanner = { overlay = OverlayRoute.QrScan("totp") },
                                                     )
                                                     MainTab.SECURITY -> SecurityHubScreen(
                                                         container = container,
                                                         epoch = epoch,
+                                                        scrollState = securityScrollState,
                                                     )
                                                     MainTab.SETTINGS -> SettingsScreen(
                                                         container = container,
                                                         epoch = epoch,
+                                                        scrollState = settingsScrollState,
                                                         onOpenRotation = { overlay = OverlayRoute.Rotation },
                                                         onOpenTwofa = { overlay = OverlayRoute.Twofa },
                                                         onOpenShamir = { overlay = OverlayRoute.Shamir },
@@ -569,17 +597,13 @@ class MainActivity : FragmentActivity() {
                                                         onOpenUtilities = { overlay = OverlayRoute.Utilities },
                                                         onOpenDeviceWarnings = { overlay = OverlayRoute.DeviceWarnings },
                                                         onOpenTrash = { overlay = OverlayRoute.Trash },
-                                                        onLockNow = {
-                                                            overlay = null
-                                                            pendingStep2Epoch = null
-                                                            container.lockVault()
-                                                        },
                                                     )
                                                 }
                                                 if (!isWide) {
                                                     FloatingPillBottomBar(
                                                         selected = selectedTab,
                                                         onSelect = { selectedTab = it },
+                                                        onLockNow = performLockNow,
                                                         modifier = Modifier.align(Alignment.BottomCenter),
                                                     )
                                                 }

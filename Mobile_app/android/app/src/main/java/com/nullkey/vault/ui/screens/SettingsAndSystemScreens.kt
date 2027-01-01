@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,7 +42,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,8 +74,6 @@ import com.nullkey.vault.BuildConfig
 import com.nullkey.vault.R
 import com.nullkey.vault.security.BiometricKeystore
 import com.nullkey.vault.security.DeviceSecurityChecks
-import com.nullkey.vault.ui.components.NkButtonHeight
-import com.nullkey.vault.ui.components.NkButtonShape
 import com.nullkey.vault.ui.components.NkOutlinedButton
 import com.nullkey.vault.ui.components.NkPrimaryButton
 import com.nullkey.vault.ui.components.PreferenceSwitchRow
@@ -106,6 +105,7 @@ private enum class BioEnrollMode { LOGIN, IN_APP }
 fun SettingsScreen(
     container: AppContainer,
     epoch: ULong,
+    scrollState: ScrollState = rememberScrollState(),
     onOpenRotation: () -> Unit,
     onOpenTwofa: () -> Unit,
     onOpenShamir: () -> Unit,
@@ -120,7 +120,6 @@ fun SettingsScreen(
     onOpenUtilities: () -> Unit,
     onOpenDeviceWarnings: () -> Unit,
     onOpenTrash: () -> Unit,
-    onLockNow: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -132,6 +131,7 @@ fun SettingsScreen(
     var twofaEnabled by remember { mutableStateOf(false) }
     var trashCount by remember { mutableStateOf(0) }
     var bioLoginEnrolled by remember { mutableStateOf(false) }
+    var bioLoginBypassTotp by remember { mutableStateOf(false) }
     var bioReauthEnrolled by remember { mutableStateOf(false) }
     var showDisableCaptureAuth by remember { mutableStateOf(false) }
     var bioEnrollDialog by remember { mutableStateOf<BioEnrollMode?>(null) }
@@ -155,8 +155,9 @@ fun SettingsScreen(
             pairedCount = container.engine.getSyncOverview(epoch).pairedCount
             twofaEnabled = container.engine.twofaStatus(epoch).enabled
             trashCount = container.engine.listTrashedEntries(epoch).size
-            bioLoginEnrolled = container.biometricKeystore.hasEnrolledAlias() &&
-                container.engine.listBiometricSlots(epoch).isNotEmpty()
+            val slots = container.engine.listBiometricSlots(epoch)
+            bioLoginEnrolled = container.biometricKeystore.hasEnrolledAlias() && slots.isNotEmpty()
+            bioLoginBypassTotp = slots.firstOrNull()?.bypassTotp == true
             bioReauthEnrolled = container.biometricKeystore.hasReauthAlias() &&
                 container.engine.hasInAppBioReauth(epoch)
             behaviorStatus = container.engine.behaviorStatus(epoch)
@@ -177,7 +178,7 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -352,12 +353,18 @@ fun SettingsScreen(
             PreferenceSwitchRow(
                 icon = Icons.Rounded.Fingerprint,
                 title = "Biometric Login Unlock",
-                subtitle = if (!canBiometric) {
-                    bioUnavailableReason ?: "Class-3 biometric unavailable."
-                } else if (bioLoginEnrolled) {
-                    "Enabled (${if (container.biometricKeystore.usedStrongBox()) "StrongBox" else "TEE"})."
-                } else {
-                    "Optional quick unlock using Class-3 fingerprint/face."
+                subtitle = when {
+                    !canBiometric -> bioUnavailableReason ?: "Class-3 biometric unavailable."
+                    bioLoginEnrolled && twofaEnabled && !bioLoginBypassTotp ->
+                        "Active (${if (container.biometricKeystore.usedStrongBox()) "StrongBox" else "TEE"}) · 2FA ON: asks for 6-digit code after scan."
+                    bioLoginEnrolled && twofaEnabled && bioLoginBypassTotp ->
+                        "Active (${if (container.biometricKeystore.usedStrongBox()) "StrongBox" else "TEE"}) · Skips 2FA Step-2."
+                    bioLoginEnrolled ->
+                        "Active (${if (container.biometricKeystore.usedStrongBox()) "StrongBox" else "TEE"}) · 2FA OFF: unlocks directly."
+                    twofaEnabled ->
+                        "Requires Class-3 biometric + Master Password (2FA state respected)."
+                    else ->
+                        "Requires Class-3 biometric + Master Password (unlocks directly while 2FA is OFF)."
                 },
                 checked = bioLoginEnrolled,
                 enabled = canBiometric,
@@ -640,22 +647,6 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-        Button(
-            onClick = onLockNow,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ),
-            shape = NkButtonShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(NkButtonHeight),
-        ) {
-            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Lock Vault Now & Clear Clipboard", fontWeight = FontWeight.SemiBold)
-        }
         Spacer(modifier = Modifier.height(104.dp))
     }
 
@@ -737,6 +728,7 @@ fun SettingsScreen(
 
     bioEnrollDialog?.let { mode ->
         var pw by remember { mutableStateOf("") }
+        var skipTwofaOnBio by remember { mutableStateOf(false) }
         var err by remember { mutableStateOf<String?>(null) }
         var enrollBusy by remember { mutableStateOf(false) }
         SecureModalDialog(captureProtection = settings.captureProtection, onDismissRequest = { if (!enrollBusy) bioEnrollDialog = null }) {
@@ -748,13 +740,29 @@ fun SettingsScreen(
                 )
                 Text(
                     if (mode == BioEnrollMode.LOGIN) {
-                        "Confirm your Master Password, then scan a Class-3 fingerprint/face to enable quick vault unlock."
+                        if (twofaEnabled) {
+                            "Confirm your Master Password, then scan a Class-3 fingerprint/face. Login 2FA is ON — by default you'll still enter your 6-digit code after biometric scan."
+                        } else {
+                            "Confirm your Master Password, then scan a Class-3 fingerprint/face. Login 2FA is OFF, so biometrics will unlock your vault directly."
+                        }
                     } else {
-                        "Confirm your Master Password, then scan a Class-3 fingerprint/face for Tier 1 in-app confirmations."
+                        "Confirm your Master Password, then scan a Class-3 fingerprint/face for Tier 1 in-app confirmations (rotation & 2FA stay Master-Password-only)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (mode == BioEnrollMode.LOGIN && twofaEnabled) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = skipTwofaOnBio,
+                            onCheckedChange = { skipTwofaOnBio = it },
+                        )
+                        Text(
+                            "Skip 2FA Step-2 after Class-3 biometric scan",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
                 SecurePasswordField(value = pw, onValueChange = { pw = it; err = null }, label = "Master Password")
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -818,7 +826,7 @@ fun SettingsScreen(
                                                             pwCopy.copyOf(),
                                                             rawSecret.copyOf(),
                                                             "Android Biometric",
-                                                            false,
+                                                            skipTwofaOnBio,
                                                         )
                                                         container.biometricKeystore.bindSlotId(slotId)
                                                     } else {

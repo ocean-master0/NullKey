@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -55,10 +57,12 @@ fun TotpScreen(
     container: AppContainer,
     epoch: ULong,
     captureProtection: Boolean,
+    listState: LazyListState = rememberLazyListState(),
+    search: String = "",
+    onSearchChange: (String) -> Unit = {},
     onCopySensitive: (String, ByteArray) -> Unit,
     onOpenQrScanner: () -> Unit,
 ) {
-    var search by remember { mutableStateOf("") }
     var entries by remember { mutableStateOf<List<TotpEntryView>>(emptyList()) }
     var liveMap by remember { mutableStateOf<Map<Long, LiveTotpView>>(emptyMap()) }
     var tick by remember { mutableLongStateOf(0L) }
@@ -119,7 +123,7 @@ fun TotpScreen(
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedTextField(
             value = search,
-            onValueChange = { search = it },
+            onValueChange = onSearchChange,
             placeholder = { Text("Search authenticator codes...") },
             singleLine = true,
             shape = RoundedCornerShape(28.dp),
@@ -149,6 +153,7 @@ fun TotpScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f),
             ) {

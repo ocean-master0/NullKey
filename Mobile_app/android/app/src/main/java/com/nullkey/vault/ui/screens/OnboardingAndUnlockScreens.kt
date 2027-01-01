@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -47,8 +48,11 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.nullkey.vault.AppContainer
 import com.nullkey.vault.R
+import com.nullkey.vault.ui.components.AnimatedNullKeyLogo
+import com.nullkey.vault.ui.components.LogoState
 import com.nullkey.vault.ui.components.SecurePasswordField
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.apm_mobile_ffi.MobileException
@@ -222,8 +226,10 @@ fun UnlockScreen(
     onOpenShamirRecovery: () -> Unit,
 ) {
     val context = LocalContext.current
+    val logoSize = if (LocalConfiguration.current.screenWidthDp < 360) 104.dp else 120.dp
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var logoState by remember { mutableStateOf(LogoState.Idle) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var kdfWarning by remember { mutableStateOf<UInt?>(null) }
     val scope = rememberCoroutineScope()
@@ -246,12 +252,14 @@ fun UnlockScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.ic_nullkey_logo),
-            contentDescription = "NullKey logo",
-            modifier = Modifier.size(64.dp),
+        AnimatedNullKeyLogo(
+            size = logoSize,
+            state = logoState,
+            onErrorAnimationEnd = {
+                if (logoState == LogoState.Error) logoState = LogoState.Idle
+            },
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         Text(
             text = "Unlock NullKey",
             style = MaterialTheme.typography.headlineLarge,
@@ -305,16 +313,21 @@ fun UnlockScreen(
                             pwBytes.fill(0)
                         }
                     }
-                    busy = false
                     password = ""
                     res.onSuccess {
                         kdfWarning = it.kdfMemoryWarningKib
                         if (it.requiresTotpStep2) {
+                            busy = false
                             onStep2Required(it.sessionEpoch)
                         } else {
+                            logoState = LogoState.Unlocking
+                            delay(1200L)
+                            busy = false
                             onUnlocked(it.sessionEpoch)
                         }
                     }.onFailure { err ->
+                        busy = false
+                        logoState = LogoState.Error
                         errorMsg = when (err) {
                             is MobileException.KdfMemoryTooHigh -> err.message
                             else -> "Incorrect password or vault key error."
@@ -344,6 +357,7 @@ fun UnlockScreen(
                     val profileId = container.biometricKeystore.activeProfileId()
                     val cipher = container.biometricKeystore.prepareUnlockCipher()
                     if (cipher == null) {
+                        logoState = LogoState.Error
                         errorMsg = "Biometric key invalidated (new fingerprint added). Unlock with password and re-enroll."
                         return@OutlinedButton
                     }
@@ -356,9 +370,11 @@ fun UnlockScreen(
                                 guard.close()
                                 val authedCipher = result.cryptoObject?.cipher ?: return
                                 val rawSecret = container.biometricKeystore.finishUnlock(authedCipher, profileId) ?: run {
+                                    logoState = LogoState.Error
                                     errorMsg = "Failed decrypting biometric slot. Unlock with password and re-enroll."
                                     return
                                 }
+                                busy = true
                                 scope.launch {
                                     val res = withContext(Dispatchers.Default) {
                                         try {
@@ -372,9 +388,18 @@ fun UnlockScreen(
                                         }
                                     }
                                     res.onSuccess {
-                                        if (it.requiresTotpStep2) onStep2Required(it.sessionEpoch)
-                                        else onUnlocked(it.sessionEpoch)
+                                        if (it.requiresTotpStep2) {
+                                            busy = false
+                                            onStep2Required(it.sessionEpoch)
+                                        } else {
+                                            logoState = LogoState.Unlocking
+                                            delay(1200L)
+                                            busy = false
+                                            onUnlocked(it.sessionEpoch)
+                                        }
                                     }.onFailure { err ->
+                                        busy = false
+                                        logoState = LogoState.Error
                                         errorMsg = err.message?.removePrefix("msg=") ?: "Biometric unlock rejected."
                                     }
                                 }
@@ -386,11 +411,13 @@ fun UnlockScreen(
                                     errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
                                     errorCode != BiometricPrompt.ERROR_CANCELED
                                 ) {
+                                    logoState = LogoState.Error
                                     errorMsg = errString.toString()
                                 }
                             }
 
                             override fun onAuthenticationFailed() {
+                                logoState = LogoState.Error
                                 errorMsg = "Biometric not recognized."
                             }
                         },
@@ -403,6 +430,7 @@ fun UnlockScreen(
                         .build()
                     prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
                 },
+                enabled = !busy,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
