@@ -42,7 +42,7 @@ use zeroize::Zeroizing;
 
 use crate::types::{
     MobileError, QrMatrixView, QuickShareConfigInput, QuickShareStartedBytes, QuickShareStatusView,
-    RotatedOtpBytes, ShareItemRef, TunnelLogEntryView,
+    RotatedOtpBytes, TunnelLogEntryView,
 };
 use crate::vault_ops;
 
@@ -1118,6 +1118,7 @@ pub fn encode_qr_matrix(content_utf8: Vec<u8>) -> Result<QrMatrixView, MobileErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::ShareItemRef;
     use apm_core::passwords::save_password;
     use tempfile::TempDir;
     use wasm_share::decrypt_share_blob_v2_hkdf;
