@@ -1,0 +1,890 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="robots" content="noindex,nofollow,noarchive" />
+<meta name="referrer" content="no-referrer" />
+<title>NullKey Secure Share</title>
+<style>
+  :root {
+    --bg: #060a09;
+    --surface: #0f1715;
+    --surface-2: #15211e;
+    --border: #203731;
+    --text: #ecfdf5;
+    --muted: #93b3a8;
+    --accent: #34d399;
+    --accent-btn: #10b981;
+    --accent-btn-text: #022c22;
+    --amber: #f59e0b;
+    --coral: #f87171;
+    --ring-track: #1b2f2a;
+    --shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7f5;
+      --surface: #ffffff;
+      --surface-2: #edf3f0;
+      --border: #d0dfd8;
+      --text: #0d1f19;
+      --muted: #46635a;
+      --accent: #047857;
+      --accent-btn: #047857;
+      --accent-btn-text: #ffffff;
+      --amber: #b45309;
+      --coral: #b91c1c;
+      --ring-track: #d7e5de;
+      --shadow: 0 18px 48px rgba(13, 31, 25, 0.12);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(640px 360px at 50% -120px, rgba(52, 211, 153, 0.16), transparent 65%),
+      var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    padding: 20px 14px 48px;
+  }
+  .shell { width: 100%; max-width: 560px; }
+  .card {
+    position: relative;
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 22px 20px;
+    box-shadow: var(--shadow);
+    animation: cardIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .link-bar-wrap {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 4px;
+    background: var(--ring-track);
+  }
+  .link-bar {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #059669, #34d399, #6ee7b7);
+    transform-origin: left center;
+    transition: transform 0.6s linear, background 0.3s ease;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .logo-wrap {
+    position: relative;
+    width: 54px;
+    height: 54px;
+    flex-shrink: 0;
+  }
+  .logo-glow {
+    position: absolute;
+    inset: -8px;
+    border-radius: 18px;
+    background: radial-gradient(circle, rgba(52, 211, 153, 0.34), transparent 70%);
+    animation: pulseGlow 3s ease-in-out infinite;
+    pointer-events: none;
+  }
+  .logo-wrap svg {
+    position: relative;
+    width: 54px;
+    height: 54px;
+    display: block;
+    filter: drop-shadow(0 6px 14px rgba(16, 185, 129, 0.25));
+  }
+  .title { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .subtitle { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .pill.live { color: var(--accent); }
+  .pill.warn { color: var(--amber); }
+  .pill.bad { color: var(--coral); }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: currentColor;
+    animation: dotBlink 1.8s ease-in-out infinite;
+  }
+  .status-msg {
+    margin: 6px 0 14px;
+    font-size: 14px;
+    line-height: 1.48;
+    color: var(--text);
+  }
+  .otp-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 18px 14px;
+    border-radius: 20px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .ring-box { position: relative; width: 112px; height: 112px; }
+  .ring-svg { width: 112px; height: 112px; transform: rotate(-90deg); }
+  .ring-track { fill: none; stroke: var(--ring-track); stroke-width: 7; }
+  .ring-prog {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 7;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.55s linear, stroke 0.3s ease;
+  }
+  .ring-label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .ring-time {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .ring-sub { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  form { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+  input[type="text"] {
+    width: 100%;
+    padding: 13px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 20px;
+    letter-spacing: 0.28em;
+    text-align: center;
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  input[type="text"]:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.2);
+  }
+  .btn-primary {
+    width: 100%;
+    min-height: 46px;
+    border: none;
+    border-radius: 14px;
+    background: var(--accent-btn);
+    color: var(--accent-btn-text);
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 0.12s ease, opacity 0.2s ease;
+  }
+  .btn-primary:hover:not(:disabled) { opacity: 0.94; }
+  .btn-primary:active:not(:disabled) { transform: scale(0.985); }
+  .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+  .items-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+  .item-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 14px;
+    animation: cardIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .item-title { margin: 0; font-size: 15.5px; font-weight: 700; word-break: break-word; }
+  .cat-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  .field-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    margin-top: 8px;
+  }
+  .field-meta { min-width: 0; flex: 1; }
+  .field-label { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+  .field-value {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13.5px;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .field-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .btn-chip {
+    min-height: 34px;
+    padding: 0 11px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .btn-chip:hover { border-color: var(--accent); }
+  .btn-chip.copied {
+    background: var(--accent-btn);
+    color: var(--accent-btn-text);
+    border-color: var(--accent-btn);
+  }
+  .ended-box {
+    text-align: center;
+    padding: 22px 14px;
+    border-radius: 18px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .ended-box h3 { margin: 0 0 8px; font-size: 18px; color: var(--coral); }
+  .ended-box p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+  .spinner {
+    width: 28px; height: 28px; border-radius: 50%;
+    border: 3px solid var(--ring-track);
+    border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+    margin: 10px auto;
+  }
+  .footer {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--muted);
+    text-align: center;
+  }
+  [hidden] { display: none !important; }
+  @keyframes cardIn {
+    from { opacity: 0; transform: translateY(12px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes pulseGlow {
+    0%, 100% { opacity: 0.65; transform: scale(0.96); }
+    50% { opacity: 1; transform: scale(1.06); }
+  }
+  @keyframes dotBlink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+</style>
+</head>
+<body>
+<main class="shell">
+  <section class="card">
+    <div class="link-bar-wrap"><div id="linkBar" class="link-bar"></div></div>
+
+    <header class="brand">
+      <div class="logo-wrap" aria-hidden="true">
+        <div class="logo-glow"></div>
+        <svg viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="nkTile" x1="128" y1="12.5" x2="128" y2="243.5" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#1B1F29"/>
+              <stop offset="0.55" stop-color="#13161D"/>
+              <stop offset="1" stop-color="#101319"/>
+            </linearGradient>
+            <linearGradient id="nkEL" x1="87.6" y1="40.6" x2="87.6" y2="211.4" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#34D399"/>
+              <stop offset="0.5" stop-color="#10B981"/>
+              <stop offset="1" stop-color="#0B9468"/>
+            </linearGradient>
+            <linearGradient id="nkER" x1="168.4" y1="40.6" x2="168.4" y2="211.4" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#14B882"/>
+              <stop offset="0.5" stop-color="#0C9F70"/>
+              <stop offset="1" stop-color="#087552"/>
+            </linearGradient>
+            <linearGradient id="nkWL" x1="100.6" y1="70.6" x2="100.6" y2="181.4" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#FFFFFF"/>
+              <stop offset="1" stop-color="#ECEEF2"/>
+            </linearGradient>
+            <linearGradient id="nkWR" x1="155.4" y1="70.6" x2="155.4" y2="181.4" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#D9DDE5"/>
+              <stop offset="1" stop-color="#BFC5D0"/>
+            </linearGradient>
+          </defs>
+          <path d="M68.5,12.5 L187.5,12.5 A56,56 0 0,1 243.5,68.5 L243.5,187.5 A56,56 0 0,1 187.5,243.5 L68.5,243.5 A56,56 0 0,1 12.5,187.5 L12.5,68.5 A56,56 0 0,1 68.5,12.5 Z" fill="url(#nkTile)" stroke="#262B36" stroke-width="2"/>
+          <path d="M123.50,211.40 L51.79,170.00 L51.79,82.00 L123.50,40.60 Z" fill="url(#nkEL)"/>
+          <path d="M132.50,40.60 L204.21,82.00 L204.21,170.00 L132.50,211.40 Z" fill="url(#nkER)"/>
+          <path d="M123.50,181.40 L77.77,155.00 L77.77,97.00 L123.50,70.60 Z" fill="url(#nkWL)"/>
+          <path d="M132.50,70.60 L178.23,97.00 L178.23,155.00 L132.50,181.40 Z" fill="url(#nkWR)"/>
+          <path d="M115.47,119.25 A15,15 0 1,1 140.53,119.25 L143.00,158.00 L113.00,158.00 Z" fill="#13161D"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="title">NullKey Secure Share</h1>
+        <p class="subtitle">Zero-knowledge · Browser Web Worker decrypt</p>
+      </div>
+    </header>
+
+    <div class="pill-row">
+      <span id="statePill" class="pill"><span class="dot"></span><span id="stateText">Connecting</span></span>
+      <span id="viewsPill" class="pill" hidden></span>
+      <span id="linkTimePill" class="pill" hidden></span>
+    </div>
+
+    <p id="status" class="status-msg">Checking encrypted share availability…</p>
+    <div id="spinner" class="spinner" aria-hidden="true"></div>
+
+    <div id="otpPanel" class="otp-panel" hidden>
+      <div class="ring-box" aria-label="OTP expiry countdown">
+        <svg class="ring-svg" viewBox="0 0 100 100">
+          <circle class="ring-track" cx="50" cy="50" r="42" />
+          <circle id="otpRing" class="ring-prog" cx="50" cy="50" r="42" stroke-dasharray="263.89" stroke-dashoffset="0" />
+        </svg>
+        <div class="ring-label">
+          <span id="otpTime" class="ring-time">--:--</span>
+          <span class="ring-sub">OTP TTL</span>
+        </div>
+      </div>
+      <form id="otpForm" autocomplete="off">
+        <input id="otpInput" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" aria-label="6-digit OTP code" required />
+        <button id="submitBtn" class="btn-primary" type="submit">Verify &amp; Decrypt Locally</button>
+      </form>
+    </div>
+
+    <div id="itemsList" class="items-list" hidden></div>
+
+    <div id="endedBox" class="ended-box" hidden>
+      <h3 id="endedTitle">Share Ended</h3>
+      <p id="endedDesc">All decrypted data was wiped from this page.</p>
+    </div>
+
+    <footer class="footer">
+      Decrypted strictly inside your browser using an isolated Web Worker. The URL <code>#fragment</code> key never leaves your device. Clear your clipboard after copying sensitive fields.
+    </footer>
+  </section>
+</main>
+
+<script nonce="__CSP_NONCE__">
+(() => {
+  const shareId = "__SHARE_ID__";
+  const RING_CIRC = 263.89;
+  const POLL_MS = 2500;
+  const MAX_FAILS = 3;
+
+  // Immediately capture & strip #fragment so it never remains in browser history or Referer.
+  let rawFrag = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
+  history.replaceState(null, "", window.location.pathname);
+
+  const statePill = document.getElementById("statePill");
+  const stateText = document.getElementById("stateText");
+  const viewsPill = document.getElementById("viewsPill");
+  const linkTimePill = document.getElementById("linkTimePill");
+  const linkBar = document.getElementById("linkBar");
+  const statusEl = document.getElementById("status");
+  const spinnerEl = document.getElementById("spinner");
+  const otpPanel = document.getElementById("otpPanel");
+  const otpRing = document.getElementById("otpRing");
+  const otpTime = document.getElementById("otpTime");
+  const otpForm = document.getElementById("otpForm");
+  const otpInput = document.getElementById("otpInput");
+  const submitBtn = document.getElementById("submitBtn");
+  const itemsList = document.getElementById("itemsList");
+  const endedBox = document.getElementById("endedBox");
+  const endedTitle = document.getElementById("endedTitle");
+  const endedDesc = document.getElementById("endedDesc");
+
+  let clockOffsetMs = 0;
+  let linkTotalMs = 0;
+  let linkExpMs = 0;
+  let otpTotalMs = 0;
+  let otpExpMs = 0;
+  let viewerToken = "";
+  let failCount = 0;
+  let ended = false;
+  let activeWorker = null;
+  let pollTimer = null;
+  let tickTimer = null;
+  let revealTimers = [];
+
+  const workerSrc = `
+    function b64ToBytes(b64) {
+      const s = atob(b64); const a = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+      return a;
+    }
+    function b64UrlToBytes(u) {
+      const p = u.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(u.length / 4) * 4, "=");
+      return b64ToBytes(p);
+    }
+    self.onmessage = async (ev) => {
+      const { ctB64, saltB64, kdfMode, iterations, frag } = ev.data;
+      try {
+        const raw = b64ToBytes(ctB64);
+        const salt = b64ToBytes(saltB64);
+        const nonce = raw.slice(0, 12);
+        const ct = raw.slice(12);
+        let aesKey;
+        if (kdfMode === "hkdf") {
+          const keyBytes = b64UrlToBytes(frag);
+          const base = await crypto.subtle.importKey("raw", keyBytes, "HKDF", false, ["deriveKey"]);
+          aesKey = await crypto.subtle.deriveKey(
+            { name: "HKDF", hash: "SHA-256", salt, info: new TextEncoder().encode("nullkey/share-v2") },
+            base,
+            { name: "AES-GCM", length: 256 },
+            false,
+            ["decrypt"]
+          );
+          keyBytes.fill(0);
+        } else {
+          const iters = Math.min(Number(iterations || 600000), 600000);
+          const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(frag), "PBKDF2", false, ["deriveKey"]);
+          aesKey = await crypto.subtle.deriveKey(
+            { name: "PBKDF2", hash: "SHA-256", salt, iterations: iters },
+            base,
+            { name: "AES-GCM", length: 256 },
+            false,
+            ["decrypt"]
+          );
+        }
+        const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce }, aesKey, ct);
+        const text = new TextDecoder().decode(pt);
+        new Uint8Array(pt).fill(0);
+        self.postMessage({ ok: true, text });
+      } catch (_) {
+        self.postMessage({ ok: false, error: "Decryption failed (missing/wrong #fragment key or tampered data)." });
+      }
+    };
+  `;
+
+  function adjustedNowMs() {
+    return Date.now() + clockOffsetMs;
+  }
+
+  function fmtDur(ms) {
+    const secs = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function setStateBadge(label, cls) {
+    stateText.textContent = label;
+    statePill.className = cls ? `pill ${cls}` : "pill";
+  }
+
+  function wipeAndRefresh(title, desc, shouldReload) {
+    if (ended) return;
+    ended = true;
+    rawFrag = "";
+    viewerToken = "";
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+    revealTimers.forEach((id) => clearTimeout(id));
+    revealTimers = [];
+    if (activeWorker) {
+      try { activeWorker.terminate(); } catch (_) {}
+      activeWorker = null;
+    }
+    spinnerEl.hidden = true;
+    otpPanel.hidden = true;
+    itemsList.replaceChildren();
+    itemsList.hidden = true;
+    viewsPill.hidden = true;
+    linkTimePill.hidden = true;
+    linkBar.style.transform = "scaleX(0)";
+    setStateBadge("Ended", "bad");
+    statusEl.textContent = desc;
+    endedTitle.textContent = title;
+    endedDesc.textContent = shouldReload
+      ? `${desc} Refreshing page automatically…`
+      : desc;
+    endedBox.hidden = false;
+    if (shouldReload) {
+      setTimeout(() => {
+        window.location.replace(window.location.pathname);
+      }, 2800);
+    }
+  }
+
+  function applyTiming(st) {
+    if (typeof st.server_now_unix === "number" && st.server_now_unix > 0) {
+      clockOffsetMs = st.server_now_unix * 1000 - Date.now();
+    }
+    if (typeof st.link_expires_at_unix === "number" && st.link_expires_at_unix > 0) {
+      const nextExp = st.link_expires_at_unix * 1000;
+      if (!linkTotalMs || nextExp > linkExpMs) {
+        linkTotalMs = Math.max(1000, nextExp - adjustedNowMs());
+      }
+      linkExpMs = nextExp;
+      linkTimePill.hidden = false;
+    }
+    if (typeof st.otp_expires_at_unix === "number" && st.otp_expires_at_unix > 0) {
+      const nextOtpExp = st.otp_expires_at_unix * 1000;
+      const declaredTotal = typeof st.otp_ttl_secs === "number" && st.otp_ttl_secs > 0
+        ? st.otp_ttl_secs * 1000
+        : Math.max(1000, nextOtpExp - adjustedNowMs());
+      if (nextOtpExp !== otpExpMs) {
+        otpTotalMs = Math.max(1000, declaredTotal);
+        otpExpMs = nextOtpExp;
+      }
+    }
+    if (typeof st.views_remaining === "number") {
+      viewsPill.textContent = `${st.views_remaining} view${st.views_remaining === 1 ? "" : "s"} left`;
+      viewsPill.hidden = false;
+    }
+  }
+
+  function updateTimers() {
+    if (ended) return;
+    const now = adjustedNowMs();
+    if (linkExpMs > 0) {
+      const remLink = linkExpMs - now;
+      if (remLink <= 0) {
+        wipeAndRefresh("Link Expired", "This temporary link has expired and was wiped.", true);
+        return;
+      }
+      const frac = Math.min(1, Math.max(0, remLink / Math.max(1000, linkTotalMs)));
+      linkBar.style.transform = `scaleX(${frac.toFixed(4)})`;
+      linkTimePill.textContent = `Link ${fmtDur(remLink)}`;
+      if (frac <= 0.15) {
+        linkBar.style.background = "var(--coral)";
+      } else if (frac <= 0.35) {
+        linkBar.style.background = "var(--amber)";
+      } else {
+        linkBar.style.background = "linear-gradient(90deg, #059669, #34d399, #6ee7b7)";
+      }
+    }
+    if (!otpPanel.hidden && otpExpMs > 0) {
+      const remOtp = otpExpMs - now;
+      const frac = Math.min(1, Math.max(0, remOtp / Math.max(1000, otpTotalMs)));
+      otpRing.style.strokeDashoffset = String((RING_CIRC * (1 - frac)).toFixed(2));
+      const color = frac <= 0.2 ? "var(--coral)" : (frac <= 0.5 ? "var(--amber)" : "var(--accent)");
+      otpRing.style.stroke = color;
+      otpTime.style.color = color;
+      otpTime.textContent = fmtDur(remOtp);
+      if (remOtp <= 0) {
+        submitBtn.disabled = true;
+        otpInput.disabled = true;
+        setStateBadge("OTP Expired", "warn");
+        statusEl.textContent = "OTP expired. Ask the sender to tap New OTP — this ring will reset automatically.";
+      } else if (otpInput.disabled && !viewerToken) {
+        submitBtn.disabled = false;
+        otpInput.disabled = false;
+        setStateBadge("Ready", "live");
+        statusEl.textContent = "New OTP ready! Enter the 6-digit code to decrypt locally.";
+      }
+    }
+  }
+
+  async function copyText(val, btn) {
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(val);
+        ok = true;
+      }
+    } catch (_) {}
+    if (!ok) {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { ok = document.execCommand("copy"); } catch (_) {}
+      ta.value = "";
+      document.body.removeChild(ta);
+    }
+    if (ok) {
+      const prev = btn.textContent;
+      btn.textContent = "Copied ✓";
+      btn.classList.add("copied");
+      setTimeout(() => {
+        btn.textContent = prev;
+        btn.classList.remove("copied");
+      }, 1500);
+    }
+  }
+
+  function appendFieldRow(parent, label, value, sensitive) {
+    if (value === undefined || value === null || String(value) === "") return;
+    const strVal = String(value);
+    const row = document.createElement("div");
+    row.className = "field-row";
+
+    const meta = document.createElement("div");
+    meta.className = "field-meta";
+    const lbl = document.createElement("div");
+    lbl.className = "field-label";
+    lbl.textContent = label;
+    const valEl = document.createElement("div");
+    valEl.className = "field-value";
+    let revealed = !sensitive;
+    valEl.textContent = revealed ? strVal : "••••••••••••";
+    meta.appendChild(lbl);
+    meta.appendChild(valEl);
+
+    const actions = document.createElement("div");
+    actions.className = "field-actions";
+    if (sensitive) {
+      const eyeBtn = document.createElement("button");
+      eyeBtn.type = "button";
+      eyeBtn.className = "btn-chip";
+      eyeBtn.textContent = "Show";
+      let hideId = null;
+      eyeBtn.addEventListener("click", () => {
+        revealed = !revealed;
+        valEl.textContent = revealed ? strVal : "••••••••••••";
+        eyeBtn.textContent = revealed ? "Hide" : "Show";
+        if (hideId) { clearTimeout(hideId); hideId = null; }
+        if (revealed) {
+          hideId = setTimeout(() => {
+            revealed = false;
+            valEl.textContent = "••••••••••••";
+            eyeBtn.textContent = "Show";
+          }, 30000);
+          revealTimers.push(hideId);
+        }
+      });
+      actions.appendChild(eyeBtn);
+    }
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "btn-chip";
+    copyBtn.textContent = "Copy";
+    copyBtn.addEventListener("click", () => copyText(strVal, copyBtn));
+    actions.appendChild(copyBtn);
+
+    row.appendChild(meta);
+    row.appendChild(actions);
+    parent.appendChild(row);
+  }
+
+  function renderDecrypted(text) {
+    itemsList.replaceChildren();
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch (_) {}
+
+    if (parsed && parsed.schema === "nullkey.share.bundle.v2" && Array.isArray(parsed.items)) {
+      parsed.items.forEach((item, idx) => {
+        const card = document.createElement("article");
+        card.className = "item-card";
+        card.style.animationDelay = `${Math.min(idx * 45, 360)}ms`;
+
+        const head = document.createElement("div");
+        head.className = "item-head";
+        const h = document.createElement("h2");
+        h.className = "item-title";
+        h.textContent = String(item.title || `Item ${idx + 1}`);
+        const badge = document.createElement("span");
+        badge.className = "cat-badge";
+        badge.textContent = String(item.category || "SECRET").toUpperCase();
+        head.appendChild(h);
+        head.appendChild(badge);
+        card.appendChild(head);
+
+        appendFieldRow(card, "Title", item.title, false);
+        if (Array.isArray(item.fields)) {
+          item.fields.forEach((f) => {
+            appendFieldRow(card, String(f.label || f.key || "Field"), f.value, Boolean(f.sensitive));
+          });
+        }
+        itemsList.appendChild(card);
+      });
+    } else {
+      const card = document.createElement("article");
+      card.className = "item-card";
+      const head = document.createElement("div");
+      head.className = "item-head";
+      const h = document.createElement("h2");
+      h.className = "item-title";
+      h.textContent = "Shared Secret";
+      const badge = document.createElement("span");
+      badge.className = "cat-badge";
+      badge.textContent = "SECRET";
+      head.appendChild(h);
+      head.appendChild(badge);
+      card.appendChild(head);
+      appendFieldRow(card, "Decrypted Value", text, true);
+      itemsList.appendChild(card);
+    }
+    itemsList.hidden = false;
+  }
+
+  async function pollStatus(isInitial) {
+    if (ended) return;
+    try {
+      const headers = {};
+      if (viewerToken) headers["X-NullKey-Viewer"] = viewerToken;
+      const res = await fetch(`/status/${encodeURIComponent(shareId)}`, {
+        headers,
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      const st = await res.json();
+      failCount = 0;
+      const curState = st.state || st.status;
+      applyTiming(st);
+
+      if (curState === "revoked") {
+        wipeAndRefresh("Revoked by Sender", "The sender closed this tunnel and wiped the share.", !isInitial);
+        return;
+      }
+      if (curState === "expired") {
+        wipeAndRefresh("Link Expired", "This share link has expired.", !isInitial);
+        return;
+      }
+      if (curState === "unavailable") {
+        wipeAndRefresh("Share Unavailable", "This link has expired, was revoked, or already reached its view limit.", false);
+        return;
+      }
+      if (isInitial) {
+        spinnerEl.hidden = true;
+        if (curState === "active") {
+          otpPanel.hidden = false;
+          setStateBadge("Live", "live");
+          statusEl.textContent = st.otp_expired
+            ? "OTP expired. Ask the sender to tap New OTP — this timer will reset automatically."
+            : "Enter the 6-digit OTP sent by the sender to decrypt locally.";
+          updateTimers();
+        }
+      } else if (curState === "active_viewing") {
+        updateTimers();
+      } else if (curState === "active") {
+        updateTimers();
+      }
+    } catch (_) {
+      failCount += 1;
+      if (isInitial) {
+        wipeAndRefresh("Tunnel Unreachable", "Could not reach the sender's share tunnel or relay.", false);
+      } else if (failCount >= MAX_FAILS) {
+        wipeAndRefresh("Connection Closed", "The sender's tunnel went offline. Refreshing safely…", true);
+      }
+    }
+  }
+
+  otpForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (ended) return;
+    if (!rawFrag) {
+      statusEl.textContent = "Missing #fragment decryption key in URL.";
+      setStateBadge("Key Missing", "bad");
+      return;
+    }
+    const otp = otpInput.value.trim();
+    if (!otp) return;
+    submitBtn.disabled = true;
+    statusEl.textContent = "Verifying OTP…";
+    try {
+      const res = await fetch(`/v1/shares/${encodeURIComponent(shareId)}/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ otp_code: otp }),
+      });
+      if (res.status === 410) {
+        wipeAndRefresh("Share Ended", "This share expired, was revoked, or reached its view limit.", true);
+        return;
+      }
+      if (res.status === 423) {
+        const body = await res.json().catch(() => ({}));
+        applyTiming(body);
+        setStateBadge("OTP Expired", "warn");
+        statusEl.textContent = "OTP expired. Ask the sender to tap New OTP.";
+        updateTimers();
+        return;
+      }
+      if (res.status === 429) {
+        submitBtn.disabled = false;
+        setStateBadge("Rate Limited", "bad");
+        statusEl.textContent = "Too many wrong OTP attempts from your IP. Please wait 10 minutes.";
+        return;
+      }
+      if (!res.ok) {
+        submitBtn.disabled = false;
+        setStateBadge("Invalid OTP", "bad");
+        statusEl.textContent = "Incorrect OTP code. Please double-check and try again.";
+        return;
+      }
+      const payload = await res.json();
+      viewerToken = payload.viewer_token || "";
+      applyTiming(payload);
+      otpPanel.hidden = true;
+      spinnerEl.hidden = false;
+      setStateBadge("Decrypting", "live");
+      statusEl.textContent = "Decrypting locally in isolated Web Worker…";
+
+      const workerUrl = URL.createObjectURL(new Blob([workerSrc], { type: "text/javascript" }));
+      activeWorker = new Worker(workerUrl);
+      activeWorker.onmessage = (m) => {
+        if (activeWorker) { activeWorker.terminate(); activeWorker = null; }
+        URL.revokeObjectURL(workerUrl);
+        spinnerEl.hidden = true;
+        if (ended) return;
+        if (m.data && m.data.ok) {
+          setStateBadge("Unlocked", "live");
+          statusEl.textContent = "Decrypted locally in your browser. It wipes automatically when stopped or expired.";
+          renderDecrypted(m.data.text);
+        } else {
+          setStateBadge("Decrypt Failed", "bad");
+          statusEl.textContent = (m.data && m.data.error) || "Decryption failed.";
+        }
+      };
+      activeWorker.postMessage({
+        ctB64: payload.ciphertext_b64,
+        saltB64: payload.salt_b64,
+        kdfMode: payload.kdf_mode,
+        iterations: payload.iterations,
+        frag: rawFrag,
+      });
+    } catch (_) {
+      submitBtn.disabled = false;
+      statusEl.textContent = "Network error while verifying OTP.";
+    }
+  });
+
+  pollStatus(true);
+  pollTimer = setInterval(() => pollStatus(false), POLL_MS);
+  tickTimer = setInterval(updateTimers, 500);
+})();
+</script>
+</body>
+</html>

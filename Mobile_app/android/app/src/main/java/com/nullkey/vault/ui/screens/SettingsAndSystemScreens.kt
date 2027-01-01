@@ -523,7 +523,7 @@ fun SettingsScreen(
             SettingsNavRow(
                 icon = Icons.Rounded.Share,
                 title = "Global Secure Share",
-                subtitle = "Zero-knowledge relay links with Web Worker decrypt.",
+                subtitle = "Quick Global Link (no server) & Self-Hosted Relay.",
                 onClick = onOpenShareAdmin,
             )
         }

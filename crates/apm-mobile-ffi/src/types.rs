@@ -861,3 +861,67 @@ pub struct RemoteUpdateCheckView {
     pub release_notes: String,
     pub verified_ed25519: bool,
 }
+
+// ==================== DUAL-MODE QUICK SHARE TUNNEL RECORDS (`Phase 3`) ====================
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ShareItemRef {
+    pub category: String,
+    pub row_id: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct QuickShareConfigInput {
+    pub item_refs: Vec<ShareItemRef>,
+    pub share_all_vault: bool,
+    pub master_password_utf8: Vec<u8>,
+    pub manual_title: String,
+    pub manual_secret_utf8: Vec<u8>,
+    pub link_ttl_secs: u64,
+    pub otp_ttl_secs: u64,
+    pub max_views: u32,
+    pub stop_on_vault_lock: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct QuickShareStartedBytes {
+    pub session_id: String,
+    pub share_url_utf8: Vec<u8>,
+    pub otp_code_utf8: Vec<u8>,
+    pub link_expires_at_unix: i64,
+    pub otp_expires_at_unix: i64,
+    pub item_count: u32,
+    pub edge_location: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct QuickShareStatusView {
+    pub state: String,
+    pub session_id: String,
+    pub link_expires_at_unix: i64,
+    pub otp_expires_at_unix: i64,
+    pub views_remaining: u32,
+    pub max_views: u32,
+    pub item_count: u32,
+    pub stop_on_vault_lock: bool,
+    pub last_error: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TunnelLogEntryView {
+    pub ts_unix: i64,
+    pub session_id_short: String,
+    pub event_type: String,
+    pub item_count: u32,
+    pub ttl_secs: u64,
+    pub otp_ttl_secs: u64,
+    pub status_code: u16,
+    pub ip_hash_short: String,
+    pub detail_code: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct QrMatrixView {
+    pub width: u32,
+    pub modules: Vec<bool>,
+}

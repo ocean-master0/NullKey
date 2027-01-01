@@ -73,10 +73,12 @@ import com.nullkey.vault.ui.screens.PepperExportScreen
 import com.nullkey.vault.ui.screens.ProfilesScreen
 import com.nullkey.vault.ui.screens.QuantumSafeHomeScreen
 import com.nullkey.vault.ui.screens.QuantumSafePreviewScreen
+import com.nullkey.vault.ui.screens.QuickShareScreen
 import com.nullkey.vault.ui.screens.SecurityHubScreen
 import com.nullkey.vault.ui.screens.SettingsScreen
 import com.nullkey.vault.ui.screens.ShamirKitScreen
 import com.nullkey.vault.ui.screens.ShareAdminScreen
+import com.nullkey.vault.ui.screens.ShareHubScreen
 import com.nullkey.vault.ui.screens.Step2ChallengeScreen
 import com.nullkey.vault.ui.screens.TotpScreen
 import com.nullkey.vault.ui.screens.TrashScreen
@@ -109,6 +111,8 @@ private sealed interface OverlayRoute {
     data object Sync : OverlayRoute
     data object QuantumSafe : OverlayRoute
     data class QuantumSafePreview(val safeId: String, val entry: QsafeEntryView) : OverlayRoute
+    data object ShareHub : OverlayRoute
+    data object QuickShare : OverlayRoute
     data object ShareAdmin : OverlayRoute
     data object Utilities : OverlayRoute
 }
@@ -220,7 +224,10 @@ class MainActivity : FragmentActivity() {
             }
 
             BackHandler(enabled = overlay != null) {
-                overlay = null
+                overlay = when (overlay) {
+                    is OverlayRoute.QuickShare, is OverlayRoute.ShareAdmin -> OverlayRoute.ShareHub
+                    else -> null
+                }
             }
 
             fun copySensitive(label: String, secretBytes: ByteArray) {
@@ -516,13 +523,32 @@ class MainActivity : FragmentActivity() {
                                         onBack = { overlay = OverlayRoute.QuantumSafe },
                                     )
                                 }
+                                overlay is OverlayRoute.ShareHub -> {
+                                    ShareHubScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        strictOfflineMode = settings.strictOfflineMode,
+                                        onOpenQuickShare = { overlay = OverlayRoute.QuickShare },
+                                        onOpenSelfHosted = { overlay = OverlayRoute.ShareAdmin },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.QuickShare -> {
+                                    QuickShareScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        strictOfflineMode = settings.strictOfflineMode,
+                                        onCopySensitive = ::copySensitive,
+                                        onBack = { overlay = OverlayRoute.ShareHub },
+                                    )
+                                }
                                 overlay is OverlayRoute.ShareAdmin -> {
                                     ShareAdminScreen(
                                         container = container,
                                         epoch = epoch,
                                         captureProtection = settings.captureProtection,
                                         onCopySensitive = ::copySensitive,
-                                        onBack = { overlay = null },
+                                        onBack = { overlay = OverlayRoute.ShareHub },
                                     )
                                 }
                                 overlay is OverlayRoute.Utilities -> {
@@ -593,7 +619,7 @@ class MainActivity : FragmentActivity() {
                                                         onOpenAutofillSetup = { overlay = OverlayRoute.AutofillSetup },
                                                         onOpenSync = { overlay = OverlayRoute.Sync },
                                                         onOpenQuantumSafe = { overlay = OverlayRoute.QuantumSafe },
-                                                        onOpenShareAdmin = { overlay = OverlayRoute.ShareAdmin },
+                                                        onOpenShareAdmin = { overlay = OverlayRoute.ShareHub },
                                                         onOpenUtilities = { overlay = OverlayRoute.Utilities },
                                                         onOpenDeviceWarnings = { overlay = OverlayRoute.DeviceWarnings },
                                                         onOpenTrash = { overlay = OverlayRoute.Trash },

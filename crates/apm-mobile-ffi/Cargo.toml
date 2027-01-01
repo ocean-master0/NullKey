@@ -22,6 +22,8 @@ bindgen = ["uniffi/cli"]
 apm-crypto = { path = "../apm-crypto" }
 apm-core = { path = "../apm-core" }
 apm-services = { path = "../apm-services", default-features = false, features = ["mobile"] }
+apm-cf-tunnel = { path = "../apm-cf-tunnel" }
+apm-share-relay = { path = "../apm-share-relay" }
 wasm-share = { path = "../wasm-share" }
 
 base64 = "0.23.1"

@@ -44,6 +44,7 @@ mod qsafe_ops;
 mod share_ops;
 mod sync_ops;
 mod syncthing_ops;
+mod tunnel_ops;
 pub mod types;
 mod utilities_ops;
 mod vault_ops;
@@ -60,12 +61,13 @@ pub use types::{
     NetworkActivityView, NoteDetailBytes, OfflineNotePolishView, OfflinePasswordAdviceView,
     OfflineSecurityAuditView, PairedDeviceView, PasswordDetailBytes, PasswordHistoryMetaView,
     PasswordInputBytes, PasswordSummaryView, PhishingFindingView, PhishingReportView,
-    PqbakMergeResult, ProfileSummaryView, QrSyncPayloadView, QsafeBinaryPeekView, QsafeEntryView,
-    QsafeIntegrityView, QsafeSummaryView, QsafeTextPreviewView, QsafeUnlockOutcome,
-    RecoveryCodeStatusView, RemoteUpdateCheckView, RotatedOtpBytes, RotationResultView,
-    SafeFdEntry, SettingsOverviewView, ShamirStatusView, ShareEntryView, ShareStatusView,
-    StrengthReportView, SyncOverviewView, SyncSummary, SyncthingStatusView, SyncthingSyncResult,
-    TotpEntryView, TrashEntryView, TwofaEnrollmentBytes, TwofaStatusView, UpdateVerifyResult,
+    PqbakMergeResult, ProfileSummaryView, QrMatrixView, QrSyncPayloadView, QsafeBinaryPeekView,
+    QsafeEntryView, QsafeIntegrityView, QsafeSummaryView, QsafeTextPreviewView, QsafeUnlockOutcome,
+    QuickShareConfigInput, QuickShareStartedBytes, QuickShareStatusView, RecoveryCodeStatusView,
+    RemoteUpdateCheckView, RotatedOtpBytes, RotationResultView, SafeFdEntry, SettingsOverviewView,
+    ShamirStatusView, ShareEntryView, ShareItemRef, ShareStatusView, StrengthReportView,
+    SyncOverviewView, SyncSummary, SyncthingStatusView, SyncthingSyncResult, TotpEntryView,
+    TrashEntryView, TunnelLogEntryView, TwofaEnrollmentBytes, TwofaStatusView, UpdateVerifyResult,
     VaultHealthView, VaultItemSummaryView, WeakPasswordIssueView,
 };
 
@@ -99,6 +101,7 @@ pub struct MobileVaultEngine {
     active_sync_cancel: Mutex<Option<Arc<AtomicBool>>>,
     bio_reauth_permit: Mutex<Option<(u64, Instant)>>,
     behavioral: Mutex<Option<apm_services::behavioral_guard::BehavioralRuntime>>,
+    quick_share: Mutex<tunnel_ops::QuickShareRuntime>,
     runtime: OnceLock<tokio::runtime::Runtime>,
 }
 
@@ -343,6 +346,7 @@ impl MobileVaultEngine {
             active_sync_cancel: Mutex::new(None),
             bio_reauth_permit: Mutex::new(None),
             behavioral: Mutex::new(None),
+            quick_share: Mutex::new(tunnel_ops::QuickShareRuntime::default()),
             runtime: OnceLock::new(),
         }))
     }
@@ -443,6 +447,21 @@ impl MobileVaultEngine {
         self.cancel_active_sync();
         self.qsafe_lock_all();
         self.clear_bio_permit();
+        // Flush any zero-secret Quick Tunnel events into session.db before dropping DEK,
+        // and honor the user's `stop_on_vault_lock` preference cleanly.
+        let stop_tunnel = if let Ok(mut qguard) = self.quick_share.lock() {
+            if let Ok(sguard) = self.session.read()
+                && let Some(ref active) = *sguard
+            {
+                let _ = tunnel_ops::flush_pending_logs_to_db(&active.session, &mut qguard);
+            }
+            tunnel_ops::should_stop_on_vault_lock(&qguard)
+        } else {
+            false
+        };
+        if stop_tunnel {
+            let _ = self.quick_share_stop("vault_locked".into());
+        }
         if let Ok(mut bguard) = self.behavioral.lock() {
             *bguard = None;
         }
@@ -2231,6 +2250,101 @@ impl MobileVaultEngine {
 
     pub fn share_clear_history(&self, expected_epoch: u64) -> Result<u32, MobileError> {
         self.with_unlocked(expected_epoch, share_ops::clear_share_history)
+    }
+
+    // ==================== DUAL-MODE QUICK GLOBAL SHARE TUNNEL (`Phase 3`) ====================
+
+    pub fn quick_share_start(
+        &self,
+        expected_epoch: u64,
+        config: QuickShareConfigInput,
+    ) -> Result<QuickShareStartedBytes, MobileError> {
+        let detached = self.with_unlocked(expected_epoch, |s| Ok(s.detached_clone()?))?;
+        let rt = self.lazy_runtime()?;
+        let mut qguard = self.quick_share.lock().map_err(|_| MobileError::Internal {
+            msg: "quick share lock poisoned".into(),
+        })?;
+        tunnel_ops::start_quick_share(
+            &detached,
+            &self.local_state,
+            &self.net_guard,
+            rt,
+            &mut qguard,
+            config,
+        )
+    }
+
+    pub fn quick_share_status(&self) -> QuickShareStatusView {
+        let Ok(mut qguard) = self.quick_share.lock() else {
+            return QuickShareStatusView {
+                state: "error".into(),
+                session_id: String::new(),
+                link_expires_at_unix: 0,
+                otp_expires_at_unix: 0,
+                views_remaining: 0,
+                max_views: 0,
+                item_count: 0,
+                stop_on_vault_lock: false,
+                last_error: "quick share lock poisoned".into(),
+            };
+        };
+        tunnel_ops::get_quick_share_status(&mut qguard)
+    }
+
+    pub fn quick_share_rotate_otp(
+        &self,
+        expected_epoch: u64,
+    ) -> Result<RotatedOtpBytes, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            let mut qguard = self.quick_share.lock().map_err(|_| MobileError::Internal {
+                msg: "quick share lock poisoned".into(),
+            })?;
+            tunnel_ops::rotate_quick_share_otp(s, &mut qguard)
+        })
+    }
+
+    pub fn quick_share_stop(&self, reason: String) -> Result<bool, MobileError> {
+        let rt = self.lazy_runtime()?;
+        let mut qguard = self.quick_share.lock().map_err(|_| MobileError::Internal {
+            msg: "quick share lock poisoned".into(),
+        })?;
+        let stopped = tunnel_ops::stop_quick_share(rt, &mut qguard, &reason);
+        // Best-effort flush if vault is currently unlocked.
+        if let Ok(sguard) = self.session.read()
+            && let Some(ref active) = *sguard
+        {
+            let _ = tunnel_ops::flush_pending_logs_to_db(&active.session, &mut qguard);
+        }
+        Ok(stopped)
+    }
+
+    pub fn quick_share_list_logs(
+        &self,
+        expected_epoch: u64,
+        filter: String,
+    ) -> Result<Vec<TunnelLogEntryView>, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            let mut qguard = self.quick_share.lock().map_err(|_| MobileError::Internal {
+                msg: "quick share lock poisoned".into(),
+            })?;
+            tunnel_ops::list_logs(s, &mut qguard, &filter)
+        })
+    }
+
+    pub fn quick_share_clear_logs(&self, expected_epoch: u64) -> Result<u32, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            let mut qguard = self.quick_share.lock().map_err(|_| MobileError::Internal {
+                msg: "quick share lock poisoned".into(),
+            })?;
+            tunnel_ops::clear_logs(s, &mut qguard)
+        })
+    }
+
+    pub fn encode_share_qr_matrix(
+        &self,
+        content_utf8: Vec<u8>,
+    ) -> Result<QrMatrixView, MobileError> {
+        tunnel_ops::encode_qr_matrix(content_utf8)
     }
 
     // ==================== PHASE 5C: WRITE-ONCE SYNCTHING AUTO-SYNC ====================
