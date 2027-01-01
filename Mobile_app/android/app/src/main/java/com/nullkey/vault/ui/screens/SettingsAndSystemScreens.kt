@@ -169,7 +169,7 @@ fun SettingsScreen(
         runCatching { container.engine.listProfiles().firstOrNull { it.isActive } }.getOrNull()
     }
     val activeProfile = activeProfileEntry?.name ?: "Personal"
-    val activeProfileId = activeProfileEntry?.id ?: "default"
+    val activeProfileId = activeProfileEntry?.profileId ?: "default"
     val authStatus = remember(epoch) {
         runCatching { container.engine.authStatus() }.getOrNull()
     }
