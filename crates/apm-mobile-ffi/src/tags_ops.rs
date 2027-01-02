@@ -467,6 +467,8 @@ mod tests {
         cfg.paths.ensure_dirs().unwrap();
         let local = LocalStateDb::open(dir.path().join("local_state.db")).unwrap();
         let sess = VaultSession::create_new_mobile(&cfg, "M4st3r#Tags!2027").unwrap();
+        let dev_id = local.get_or_create_device_id().unwrap();
+        apm_core::sync_delta::migrate_db_to_v3_sync_schema(&sess.db, sess.dek(), &dev_id).unwrap();
         let pid =
             save_password(&sess.db, sess.dek(), "work.co", "me", "S3cr3t!", "", false).unwrap();
 
