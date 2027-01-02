@@ -679,7 +679,7 @@ pub fn match_for_get(
         })
         .map(|p| to_summary(&p))
         .collect();
-    matches.sort_by(|a, b| b.last_used_at_unix.cmp(&a.last_used_at_unix));
+    matches.sort_by_key(|a| std::cmp::Reverse(a.last_used_at_unix));
     Ok(matches)
 }
 
@@ -824,7 +824,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let cfg = crate::lifecycle_ops::config_for_profile(dir.path(), "default");
         cfg.paths.ensure_dirs().unwrap();
-        let local = LocalStateDb::open(&cfg.paths.base_dir.join("local_state.db")).unwrap();
+        let local = LocalStateDb::open(cfg.paths.base_dir.join("local_state.db")).unwrap();
         let sess = VaultSession::create_new_mobile(&cfg, "M4st3r#Vault!2027").unwrap();
         (dir, local, sess)
     }

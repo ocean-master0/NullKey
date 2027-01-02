@@ -284,11 +284,11 @@ pub fn delete_tag(
     }
     // Tombstone assignments for deleted tag.
     for edges in store.assignments.values_mut() {
-        if let Some(edge) = edges.get_mut(tid) {
-            if edge.assigned {
-                edge.assigned = false;
-                edge.updated_hlc = hlc.clone();
-            }
+        if let Some(edge) = edges.get_mut(tid)
+            && edge.assigned
+        {
+            edge.assigned = false;
+            edge.updated_hlc = hlc.clone();
         }
     }
     save_store(session, &store)?;
@@ -338,13 +338,12 @@ pub fn set_item_tag_ids(
     // Tombstone removed tags
     let existing_keys: Vec<String> = entry_map.keys().cloned().collect();
     for k in existing_keys {
-        if !desired.contains(&k) {
-            if let Some(edge) = entry_map.get_mut(&k)
-                && edge.assigned
-            {
-                edge.assigned = false;
-                edge.updated_hlc = hlc.clone();
-            }
+        if !desired.contains(&k)
+            && let Some(edge) = entry_map.get_mut(&k)
+            && edge.assigned
+        {
+            edge.assigned = false;
+            edge.updated_hlc = hlc.clone();
         }
     }
     // Activate added tags
@@ -499,7 +498,7 @@ mod tests {
             &local,
             "password",
             &pid.to_string(),
-            &[sub.id.clone()],
+            std::slice::from_ref(&sub.id),
         )
         .unwrap();
         assert_eq!(

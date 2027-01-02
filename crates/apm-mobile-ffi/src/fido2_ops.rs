@@ -35,6 +35,8 @@ use crate::types::{
 
 type Aes256CbcEnc = cbc::Encryptor<Aes256>;
 type Aes256CbcDec = cbc::Decryptor<Aes256>;
+type Key32 = Zeroizing<[u8; 32]>;
+type EcdhV2Keys = (Vec<u8>, Key32, Key32);
 
 pub const FIDO2_RP_ID: &str = "nullkey.local";
 const CTAP_CMD_MAKE_CREDENTIAL: u8 = 0x01;
@@ -68,8 +70,8 @@ pub(crate) fn ctap_aes256_cbc_encrypt(
     }
     let mut enc = Aes256CbcEnc::new(key.into(), iv.into());
     let mut out = plaintext.to_vec();
-    for chunk in out.chunks_exact_mut(16) {
-        let mut blk = Block::<Aes256>::from(<[u8; 16]>::try_from(&*chunk).unwrap_or([0u8; 16]));
+    for chunk in out.as_chunks_mut::<16>().0 {
+        let mut blk = Block::<Aes256>::from(*chunk);
         enc.encrypt_block(&mut blk);
         chunk.copy_from_slice(&blk);
     }
@@ -88,8 +90,8 @@ pub(crate) fn ctap_aes256_cbc_decrypt(
     }
     let mut dec = Aes256CbcDec::new(key.into(), iv.into());
     let mut out = Zeroizing::new(ciphertext.to_vec());
-    for chunk in out.chunks_exact_mut(16) {
-        let mut blk = Block::<Aes256>::from(<[u8; 16]>::try_from(&*chunk).unwrap_or([0u8; 16]));
+    for chunk in out.as_chunks_mut::<16>().0 {
+        let mut blk = Block::<Aes256>::from(*chunk);
         dec.decrypt_block(&mut blk);
         chunk.copy_from_slice(&blk);
     }
@@ -97,9 +99,7 @@ pub(crate) fn ctap_aes256_cbc_decrypt(
 }
 
 /// Derive CTAP2 `pinUvAuthProtocol = 2` `(hmac_key[32], aes_key[32])` via HKDF-SHA256.
-pub(crate) fn ctap_kdf_v2(
-    shared_secret: &[u8],
-) -> Result<(Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>), MobileError> {
+pub(crate) fn ctap_kdf_v2(shared_secret: &[u8]) -> Result<(Key32, Key32), MobileError> {
     let prk = Zeroizing::new(hmac_sha256(&[0u8; 32], shared_secret)?);
     let hmac_key = expand_v1_hkdf_sha256(prk.as_slice(), b"CTAP2 HMAC key")?;
     let aes_key = expand_v1_hkdf_sha256(prk.as_slice(), b"CTAP2 AES key")?;
@@ -107,10 +107,7 @@ pub(crate) fn ctap_kdf_v2(
 }
 
 /// Perform CTAP2 P-256 ECDH key agreement with an authenticator's `(x, y)` coordinates.
-fn p256_ecdh_v2(
-    peer_x: &[u8; 32],
-    peer_y: &[u8; 32],
-) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>), MobileError> {
+fn p256_ecdh_v2(peer_x: &[u8; 32], peer_y: &[u8; 32]) -> Result<EcdhV2Keys, MobileError> {
     let rng = SystemRandom::new();
     let eph = EphemeralPrivateKey::generate(&agreement::ECDH_P256, &rng).map_err(|_| {
         MobileError::Internal {

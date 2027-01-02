@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 use crate::types::{MobileError, PakeFinishResultView, PakeStartView};
 
 const CONTEXT_LABEL: &[u8] = b"nullkey-spake2-ristretto255-v1";
+type PakeOutputs = (Zeroizing<[u8; 32]>, String, [u8; 32]);
 
 fn generator_point(label: &[u8]) -> RistrettoPoint {
     let digest: [u8; 64] = Sha512::digest(label).into();
@@ -58,7 +59,7 @@ fn derive_session_outputs(
     p_server: &[u8; 32],
     shared_k: &[u8; 32],
     w_bytes: &[u8; 32],
-) -> Result<(Zeroizing<[u8; 32]>, String, [u8; 32]), MobileError> {
+) -> Result<PakeOutputs, MobileError> {
     let mut transcript = Zeroizing::new(Vec::with_capacity(256));
     push_lp(&mut transcript, CONTEXT_LABEL);
     push_lp(&mut transcript, p_client);
