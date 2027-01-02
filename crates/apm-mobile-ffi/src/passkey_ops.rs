@@ -622,7 +622,7 @@ pub fn create_passkey(
 
     Ok(PasskeyCreateResult {
         registration_response_json: resp_json,
-        credential_id_b64,
+        credential_id_b64: cred_id_b64,
         rp_id,
         user_name,
     })

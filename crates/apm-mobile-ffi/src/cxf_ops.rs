@@ -343,7 +343,7 @@ pub fn export_cxf(
             let payload_json = serde_json::to_string(&dec.payload).unwrap_or_default();
             items.push(CxfItem {
                 id: format!("id:{}", dec.id),
-                title: dec.title,
+                title: dec.title.clone(),
                 credentials: vec![CxfCredential::Identity { payload_json }],
                 tags: None,
             });

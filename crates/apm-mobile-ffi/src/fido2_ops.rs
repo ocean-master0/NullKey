@@ -101,8 +101,8 @@ pub(crate) fn ctap_kdf_v2(
     shared_secret: &[u8],
 ) -> Result<(Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>), MobileError> {
     let prk = Zeroizing::new(hmac_sha256(&[0u8; 32], shared_secret)?);
-    let hmac_key = expand_v1_hkdf_sha256(&prk, b"CTAP2 HMAC key")?;
-    let aes_key = expand_v1_hkdf_sha256(&prk, b"CTAP2 AES key")?;
+    let hmac_key = expand_v1_hkdf_sha256(prk.as_slice(), b"CTAP2 HMAC key")?;
+    let aes_key = expand_v1_hkdf_sha256(prk.as_slice(), b"CTAP2 AES key")?;
     Ok((hmac_key, aes_key))
 }
 
