@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nullkey.vault.AppContainer
+import com.nullkey.vault.sync.DiscoveredLanPeer
+import com.nullkey.vault.sync.LanMdnsDiscovery
 import com.nullkey.vault.sync.LanSyncCoordinator
 import com.nullkey.vault.sync.SyncOpResult
 import com.nullkey.vault.sync.SyncthingSafWorker
@@ -92,6 +95,22 @@ fun DesktopSyncScreen(
     var syncthingStatus by remember { mutableStateOf<SyncthingStatusView?>(null) }
     var syncthingDir by remember { mutableStateOf("") }
     var safTreeUri by remember { mutableStateOf<String?>(null) }
+    var mdnsActive by remember { mutableStateOf(false) }
+    var mdnsPeers by remember { mutableStateOf<List<DiscoveredLanPeer>>(emptyList()) }
+    var pakeCode by remember { mutableStateOf("") }
+    var pakeStatus by remember { mutableStateOf<String?>(null) }
+
+    val mdns = remember(context) {
+        LanMdnsDiscovery(
+            context = context,
+            ipValidator = { ip -> runCatching { container.engine.pakeIsValidLanIp(ip) }.getOrDefault(false) },
+            onPeersChanged = { mdnsPeers = it },
+        )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { mdns.stop() }
+    }
 
     fun reload() {
         runCatching {
@@ -273,6 +292,72 @@ fun DesktopSyncScreen(
                 Button(onClick = onOpenQrSync, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.QrCodeScanner, contentDescription = null)
                     Text("  Scan Desktop Sync QR")
+                }
+            }
+        }
+
+        // Phase 6E: Camera-Free LAN Discovery (mDNS _nullkey._tcp. + Ristretto255 SPAKE2 PAKE)
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Camera-Free LAN Discovery (mDNS + PAKE)", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Discovers NullKey Desktop peers on your private Wi-Fi (_nullkey._tcp.) and prepares an RFC 9382 SPAKE2 pairing commitment without a camera.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (mdnsActive) {
+                            mdns.stop()
+                            mdnsActive = false
+                            mdnsPeers = emptyList()
+                        } else {
+                            mdns.start()
+                            mdnsActive = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (mdnsActive) "Stop LAN Discovery" else "Discover Nearby Desktop Peers")
+                }
+                if (mdnsPeers.isNotEmpty()) {
+                    mdnsPeers.forEach { peer ->
+                        FilterChip(
+                            selected = hostInput == peer.hostIp,
+                            onClick = {
+                                hostInput = peer.hostIp
+                                portInput = peer.port.toString()
+                                statusMsg = "Selected ${peer.serviceName} (${peer.hostIp}:${peer.port})."
+                                isError = false
+                            },
+                            label = { Text("${peer.serviceName} · ${peer.hostIp}:${peer.port}") },
+                        )
+                    }
+                } else if (mdnsActive) {
+                    Text("Scanning local Wi-Fi for _nullkey._tcp. peers…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedTextField(
+                    value = pakeCode,
+                    onValueChange = { pakeCode = it },
+                    label = { Text("Pairing Code (min 6 chars/digits)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        runCatching { container.engine.pakeClientStart(pakeCode.trim()) }
+                            .onSuccess { started ->
+                                pakeStatus = "PAKE ready (public: ${started.publicMsgB64.take(16)}…). Compare 6-digit SAS on Desktop."
+                            }
+                            .onFailure { pakeStatus = it.message ?: "Invalid pairing code." }
+                    },
+                    enabled = pakeCode.trim().length >= 6,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Start SPAKE2 Handshake")
+                }
+                pakeStatus?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }

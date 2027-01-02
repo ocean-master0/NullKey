@@ -64,6 +64,12 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import kotlin.math.hypot
+import com.nullkey.vault.ui.screens.BulkImportScreen
+import com.nullkey.vault.ui.screens.CxfExchangeScreen
+import com.nullkey.vault.ui.screens.FileLockerScreen
+import com.nullkey.vault.ui.screens.HardwareUnlockScreen
+import com.nullkey.vault.ui.screens.PasskeysScreen
+import com.nullkey.vault.ui.screens.TagsAndFoldersScreen
 import com.nullkey.vault.ui.screens.IncomingRotationWizardDialog
 import com.nullkey.vault.ui.screens.ItemDetailScreen
 import com.nullkey.vault.ui.screens.LockedShamirRecoveryScreen
@@ -111,6 +117,12 @@ private sealed interface OverlayRoute {
     data object Sync : OverlayRoute
     data object QuantumSafe : OverlayRoute
     data class QuantumSafePreview(val safeId: String, val entry: QsafeEntryView) : OverlayRoute
+    data object FileLocker : OverlayRoute
+    data object Passkeys : OverlayRoute
+    data object Tags : OverlayRoute
+    data object Cxf : OverlayRoute
+    data object HardwareKeys : OverlayRoute
+    data class BulkImport(val initialMigrationUri: String? = null) : OverlayRoute
     data object ShareHub : OverlayRoute
     data object QuickShare : OverlayRoute
     data object ShareAdmin : OverlayRoute
@@ -415,29 +427,41 @@ class MainActivity : FragmentActivity() {
                                             onBack = { overlay = OverlayRoute.Sync },
                                         )
                                     } else {
+                                        val isMigrationScan = qrRoute.purpose == "migration"
                                         QrScannerScreen(
                                             container = container,
-                                            title = "Scan Authenticator QR",
-                                            helperHint = "Point at an otpauth://totp/ QR code (100% offline).",
+                                            title = if (isMigrationScan) "Scan Google Auth Export QR" else "Scan Authenticator QR",
+                                            helperHint = "Point at an otpauth://totp/ or otpauth-migration:// QR (100% offline).",
                                             onDecoded = { raw ->
-                                                val rawBytes = raw.encodeToByteArray()
-                                                try {
-                                                    val label = raw.substringAfter("totp/", "Authenticator")
-                                                        .substringBefore("?")
-                                                        .ifBlank { "Authenticator" }
-                                                    container.engine.addTotpFromUri(epoch, label, "", rawBytes.copyOf(), false)
-                                                    overlay = null
-                                                    selectedTab = MainTab.TOTP
-                                                } catch (t: Throwable) {
+                                                if (raw.trim().startsWith("otpauth-migration://", ignoreCase = true)) {
+                                                    overlay = OverlayRoute.BulkImport(initialMigrationUri = raw.trim())
+                                                } else if (isMigrationScan) {
                                                     scope.launch {
-                                                        snackbarHostState.showSnackbar(t.message ?: "Invalid TOTP QR")
+                                                        snackbarHostState.showSnackbar("Expected an otpauth-migration:// export QR code.")
                                                     }
-                                                    overlay = null
-                                                } finally {
-                                                    rawBytes.fill(0)
+                                                    overlay = OverlayRoute.BulkImport()
+                                                } else {
+                                                    val rawBytes = raw.encodeToByteArray()
+                                                    try {
+                                                        val label = raw.substringAfter("totp/", "Authenticator")
+                                                            .substringBefore("?")
+                                                            .ifBlank { "Authenticator" }
+                                                        container.engine.addTotpFromUri(epoch, label, "", rawBytes.copyOf(), false)
+                                                        overlay = null
+                                                        selectedTab = MainTab.TOTP
+                                                    } catch (t: Throwable) {
+                                                        scope.launch {
+                                                            snackbarHostState.showSnackbar(t.message ?: "Invalid TOTP QR")
+                                                        }
+                                                        overlay = null
+                                                    } finally {
+                                                        rawBytes.fill(0)
+                                                    }
                                                 }
                                             },
-                                            onBack = { overlay = null },
+                                            onBack = {
+                                                overlay = if (isMigrationScan) OverlayRoute.BulkImport() else null
+                                            },
                                         )
                                     }
                                 }
@@ -551,6 +575,57 @@ class MainActivity : FragmentActivity() {
                                         onBack = { overlay = OverlayRoute.ShareHub },
                                     )
                                 }
+                                overlay is OverlayRoute.FileLocker -> {
+                                    FileLockerScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        captureProtection = settings.captureProtection,
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.Passkeys -> {
+                                    PasskeysScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        captureProtection = settings.captureProtection,
+                                        onCopyText = ::copySensitive,
+                                        onOpenCxf = { overlay = OverlayRoute.Cxf },
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.Tags -> {
+                                    TagsAndFoldersScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        captureProtection = settings.captureProtection,
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.Cxf -> {
+                                    CxfExchangeScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.HardwareKeys -> {
+                                    HardwareUnlockScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        captureProtection = settings.captureProtection,
+                                        onBack = { overlay = null },
+                                    )
+                                }
+                                overlay is OverlayRoute.BulkImport -> {
+                                    val imp = overlay as OverlayRoute.BulkImport
+                                    BulkImportScreen(
+                                        container = container,
+                                        epoch = epoch,
+                                        initialMigrationUri = imp.initialMigrationUri,
+                                        onScanMigrationQr = { overlay = OverlayRoute.QrScan("migration") },
+                                        onBack = { overlay = null },
+                                    )
+                                }
                                 overlay is OverlayRoute.Utilities -> {
                                     UtilitiesScreen(
                                         container = container,
@@ -617,8 +692,14 @@ class MainActivity : FragmentActivity() {
                                                         onOpenExportDecrypt = { overlay = OverlayRoute.ExportDecrypt },
                                                         onOpenPepperExport = { overlay = OverlayRoute.PepperExport },
                                                         onOpenAutofillSetup = { overlay = OverlayRoute.AutofillSetup },
+                                                        onOpenPasskeys = { overlay = OverlayRoute.Passkeys },
+                                                        onOpenTags = { overlay = OverlayRoute.Tags },
+                                                        onOpenCxf = { overlay = OverlayRoute.Cxf },
+                                                        onOpenHardwareKeys = { overlay = OverlayRoute.HardwareKeys },
                                                         onOpenSync = { overlay = OverlayRoute.Sync },
                                                         onOpenQuantumSafe = { overlay = OverlayRoute.QuantumSafe },
+                                                        onOpenFileLocker = { overlay = OverlayRoute.FileLocker },
+                                                        onOpenBulkImport = { overlay = OverlayRoute.BulkImport() },
                                                         onOpenShareAdmin = { overlay = OverlayRoute.ShareHub },
                                                         onOpenUtilities = { overlay = OverlayRoute.Utilities },
                                                         onOpenDeviceWarnings = { overlay = OverlayRoute.DeviceWarnings },

@@ -925,3 +925,256 @@ pub struct QrMatrixView {
     pub width: u32,
     pub modules: Vec<bool>,
 }
+
+// ==================== PHASE 6A: ENCRYPTED FILE LOCKER (`SCR-25`) ====================
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VaultFileView {
+    pub id: String,
+    pub filename: String,
+    pub mime_hint: String,
+    pub notes: String,
+    pub plain_size_bytes: u64,
+    pub chunk_count: u64,
+    pub created_at: String,
+    pub is_text_previewable: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VaultFileImportView {
+    pub file: VaultFileView,
+    pub source_shredded: bool,
+    pub shred_warning: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VaultFilePreviewBytes {
+    pub filename: String,
+    pub mime_hint: String,
+    pub content_bytes: Vec<u8>,
+}
+
+// ==================== PHASE 6B: BULK IMPORT (`otpauth-migration://` + CSV/JSON/XML) ====================
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OtpMigrationEntrySummary {
+    pub label: String,
+    pub issuer: String,
+    pub account: String,
+    pub algorithm: String,
+    pub digits: u8,
+    pub supported: bool,
+    pub skip_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OtpMigrationPreviewView {
+    pub total_entries: u32,
+    pub supported_count: u32,
+    pub skipped_count: u32,
+    pub entries: Vec<OtpMigrationEntrySummary>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OtpMigrationImportResult {
+    pub imported_count: u32,
+    pub updated_count: u32,
+    pub skipped_conflicts: u32,
+    pub skipped_unsupported: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VaultImportSampleItem {
+    pub kind: String,
+    pub title: String,
+    pub username: String,
+    pub has_totp: bool,
+    pub conflict: bool,
+    pub phishing_risk: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VaultImportSkippedItem {
+    pub row_number: u32,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VaultImportPreviewView {
+    pub detected_format: String,
+    pub total_passwords: u32,
+    pub new_passwords: u32,
+    pub conflict_passwords: u32,
+    pub total_notes: u32,
+    pub new_notes: u32,
+    pub conflict_notes: u32,
+    pub skipped_count: u32,
+    pub phishing_warning_count: u32,
+    pub phishing_warnings: Vec<String>,
+    pub skipped_samples: Vec<VaultImportSkippedItem>,
+    pub sample_items: Vec<VaultImportSampleItem>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct VaultImportCommitView {
+    pub detected_format: String,
+    pub imported_passwords: u32,
+    pub updated_passwords: u32,
+    pub imported_notes: u32,
+    pub updated_notes: u32,
+    pub skipped_conflicts: u32,
+    pub skipped_invalid: u32,
+    pub source_shredded: bool,
+}
+
+// ==================== PHASE 6D: ANDROID PASSKEYS (`WebAuthn` / `ES256` & `EdDSA`) ====================
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PasskeySummaryView {
+    pub credential_id_b64: String,
+    pub rp_id: String,
+    pub rp_name: String,
+    pub user_name: String,
+    pub user_display_name: String,
+    pub algorithm_name: String,
+    pub sign_count: u32,
+    pub created_at_unix: i64,
+    pub last_used_at_unix: i64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PasskeyCreatePreviewView {
+    pub rp_id: String,
+    pub rp_name: String,
+    pub user_name: String,
+    pub user_display_name: String,
+    pub selected_algorithm: String,
+    pub effective_origin: String,
+    pub is_browser_verified: bool,
+    pub caller_package: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PasskeyCreateResult {
+    pub registration_response_json: String,
+    pub credential_id_b64: String,
+    pub rp_id: String,
+    pub user_name: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PasskeyGetMatchRequest {
+    pub request_json: String,
+    pub caller_package: String,
+    pub caller_cert_sha256: String,
+    pub verified_origin: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PasskeyAssertResult {
+    pub assertion_response_json: String,
+    pub credential_id_b64: String,
+    pub rp_id: String,
+    pub user_name: String,
+}
+
+// ==================== FIDO CXF / CXP CREDENTIAL EXCHANGE ====================
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CxfExportResult {
+    pub output_bytes: Vec<u8>,
+    pub encrypted: bool,
+    pub suggested_filename: String,
+    pub password_count: u32,
+    pub passkey_count: u32,
+    pub note_count: u32,
+    pub card_count: u32,
+    pub identity_count: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CxfImportPreviewView {
+    pub exporter: String,
+    pub was_encrypted: bool,
+    pub password_count: u32,
+    pub passkey_count: u32,
+    pub note_count: u32,
+    pub card_count: u32,
+    pub identity_count: u32,
+    pub conflict_count: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CxfImportCommitView {
+    pub imported_passwords: u32,
+    pub imported_passkeys: u32,
+    pub imported_notes: u32,
+    pub imported_cards: u32,
+    pub imported_identities: u32,
+    pub skipped_count: u32,
+}
+
+// ==================== PHASE 6C: SYNCED TAGS & FOLDERS (CRDT LWW) ====================
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TagFolderView {
+    pub id: String,
+    pub name: String,
+    pub color_hex: String,
+    pub parent_id: Option<String>,
+    pub item_count: u32,
+    pub updated_hlc: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ItemTagsEntryView {
+    pub category: String,
+    pub row_id: String,
+    pub tag_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TagsMergeResultView {
+    pub tags_merged: u32,
+    pub assignments_merged: u32,
+}
+
+// ==================== PHASE 6E: FIDO2 CTAP2 & SPAKE2 PAKE ====================
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Fido2AssertionRequestView {
+    pub ctap2_command: Vec<u8>,
+    pub aes_key: Vec<u8>,
+    pub hmac_key: Vec<u8>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Fido2SlotSummaryView {
+    pub id: String,
+    pub label: String,
+    pub bypass_totp: bool,
+    pub enabled: bool,
+    pub created_at: String,
+    pub last_used_at: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Fido2UnlockParamsView {
+    pub slot_id: String,
+    pub label: String,
+    pub credential_id_b64: String,
+    pub salt_b64: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PakeStartView {
+    pub public_msg_b64: String,
+    pub ephemeral_state_b64: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PakeFinishResultView {
+    pub psk_b64: String,
+    pub sas_code: String,
+    pub confirm_mac_b64: String,
+}

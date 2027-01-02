@@ -114,8 +114,14 @@ fun SettingsScreen(
     onOpenExportDecrypt: () -> Unit,
     onOpenPepperExport: () -> Unit,
     onOpenAutofillSetup: () -> Unit,
+    onOpenPasskeys: () -> Unit,
+    onOpenTags: () -> Unit,
+    onOpenCxf: () -> Unit,
+    onOpenHardwareKeys: () -> Unit,
     onOpenSync: () -> Unit,
     onOpenQuantumSafe: () -> Unit,
+    onOpenFileLocker: () -> Unit,
+    onOpenBulkImport: () -> Unit,
     onOpenShareAdmin: () -> Unit,
     onOpenUtilities: () -> Unit,
     onOpenDeviceWarnings: () -> Unit,
@@ -514,10 +520,52 @@ fun SettingsScreen(
             )
             SettingsDivider()
             SettingsNavRow(
+                icon = Icons.Rounded.VpnKey,
+                title = "Passkeys (WebAuthn)",
+                subtitle = "ES256 & EdDSA passkeys for Chrome 135+ and Android apps.",
+                onClick = onOpenPasskeys,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.Shield,
+                title = "Hardware Keys (USB-C / NFC)",
+                subtitle = "CTAP2 hmac-secret unlock (YubiKey, SoloKeys, Nitrokey).",
+                onClick = onOpenHardwareKeys,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.EnhancedEncryption,
+                title = "Tags & Folders (CRDT)",
+                subtitle = "Color-coded tags & sub-folders (Desktop v2.3.5 safe).",
+                onClick = onOpenTags,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.FileDownload,
+                title = "Credential Exchange (CXF / CXP)",
+                subtitle = "Export/import passkeys & vault via CXF v1.0 or .nkcx.",
+                onClick = onOpenCxf,
+            )
+            SettingsDivider()
+            SettingsNavRow(
                 icon = Icons.Rounded.Lock,
                 title = "Quantum Safe (.nksafe)",
                 subtitle = "Zero-disk encrypted videos, PDFs, images & USB-C OTG.",
                 onClick = onOpenQuantumSafe,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.EnhancedEncryption,
+                title = "Encrypted File Locker",
+                subtitle = "Store SSH keys, PDFs & recovery files (<= 50 MiB, NKFILE1).",
+                onClick = onOpenFileLocker,
+            )
+            SettingsDivider()
+            SettingsNavRow(
+                icon = Icons.Rounded.FileDownload,
+                title = "Bulk Import (CSV / JSON / Auth QR)",
+                subtitle = "Chrome CSV, Bitwarden JSON, KeePass XML & Google Auth QR.",
+                onClick = onOpenBulkImport,
             )
             SettingsDivider()
             SettingsNavRow(

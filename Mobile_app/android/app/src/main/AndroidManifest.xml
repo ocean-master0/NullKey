@@ -4,6 +4,10 @@
 
     <!-- Optional online checks (HIBP k-anonymity, LAN P2P); blocked by Strict Offline Mode in Rust. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Optional NFC/USB-C FIDO2 Hardware Key Unlock (Phase 6E). -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Requested strictly at runtime when opening SCR-08 Offline QR Scanner. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -82,6 +86,14 @@
         <!-- SCR-17: Translucent Autofill / CredentialProvider trampoline. -->
         <activity
             android:name=".autofill.AutofillTrampolineActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Phase 6D: Translucent FLAG_SECURE WebAuthn Passkey create/assert trampoline. -->
+        <activity
+            android:name=".autofill.PasskeyTrampolineActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""

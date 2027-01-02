@@ -85,7 +85,7 @@ fn load_override_allowlist(app_files_dir: Option<&Path>) -> Option<HashMap<Strin
     Some(map)
 }
 
-fn normalize_cert_hex(raw: &str) -> Option<String> {
+pub(crate) fn normalize_cert_hex(raw: &str) -> Option<String> {
     let clean: String = raw
         .trim()
         .chars()
@@ -97,6 +97,63 @@ fn normalize_cert_hex(raw: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// Build Google's official `gpm-passkeys-privileged-apps/apps.json` format JSON for Android
+/// `CallingAppInfo.getOrigin(privilegedAllowList)` using bundled release-only browsers + optional
+/// signed override + user-added custom trusted browsers.
+pub fn privileged_browsers_allowlist_json(
+    app_files_dir: Option<&Path>,
+    local_state: &LocalStateDb,
+) -> String {
+    let mut merged: HashMap<String, Vec<String>> = bundled_allowlist_data().1.clone();
+    if let Some(override_map) = load_override_allowlist(app_files_dir) {
+        for (pkg, certs) in override_map {
+            merged.insert(pkg, certs);
+        }
+    }
+    if let Ok(custom) = local_state.list_custom_trusted_browsers() {
+        for b in custom {
+            if let Some(cert) = normalize_cert_hex(&b.cert_sha256) {
+                let entry = merged.entry(b.package_name.trim().to_string()).or_default();
+                if !entry.contains(&cert) {
+                    entry.push(cert);
+                }
+            }
+        }
+    }
+
+    let mut apps = Vec::with_capacity(merged.len());
+    let mut pkgs: Vec<String> = merged.keys().cloned().collect();
+    pkgs.sort();
+    for pkg in pkgs {
+        if let Some(certs) = merged.get(&pkg) {
+            let sigs: Vec<serde_json::Value> = certs
+                .iter()
+                .map(|hex_cert| {
+                    let upper = hex_cert.to_ascii_uppercase();
+                    let colon = upper
+                        .as_bytes()
+                        .chunks(2)
+                        .filter_map(|c| std::str::from_utf8(c).ok())
+                        .collect::<Vec<_>>()
+                        .join(":");
+                    serde_json::json!({
+                        "build": "release",
+                        "cert_fingerprint_sha256": colon,
+                    })
+                })
+                .collect();
+            apps.push(serde_json::json!({
+                "type": "android",
+                "info": {
+                    "package_name": pkg,
+                    "signatures": sigs,
+                }
+            }));
+        }
+    }
+    serde_json::json!({ "apps": apps }).to_string()
 }
 
 pub fn is_trusted_browser(

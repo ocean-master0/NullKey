@@ -26,13 +26,17 @@ apm-cf-tunnel = { path = "../apm-cf-tunnel" }
 apm-share-relay = { path = "../apm-share-relay" }
 wasm-share = { path = "../wasm-share" }
 
+aes = "0.9.4"
 base64 = "0.23.1"
+cbc = "0.2.1"
 chrono = "0.4.46"
+curve25519-dalek = "5.1.0"
 ed25519-dalek = { version = "3.0.0" }
 hex = "0.4.3"
 hmac = "0.13.0"
 psl = "2.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
+ring = "0.17.14"
 rqrr = "0.10.1"
 rxing = { version = "0.9.4", default-features = false, features = ["decoders", "encoders", "qrcode", "encoding_rs"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }

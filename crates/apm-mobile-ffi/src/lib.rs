@@ -37,13 +37,19 @@ use zeroize::Zeroizing;
 pub mod android_tls;
 mod autofill_ops;
 mod behavior_ops;
+mod cxf_ops;
 mod export_ops;
+mod fido2_ops;
 mod lifecycle_ops;
+mod locker_import_ops;
+mod pake_ops;
+mod passkey_ops;
 pub mod qr_decode;
 mod qsafe_ops;
 mod share_ops;
 mod sync_ops;
 mod syncthing_ops;
+mod tags_ops;
 mod tunnel_ops;
 pub mod types;
 mod utilities_ops;
@@ -55,20 +61,27 @@ pub use types::{
     BehaviorDecisionView, BehaviorStatusView, BehaviorWindowInput, BiometricSlotView,
     BootstrapResultView, BreachCheckView, CardDetailBytes, CardInputBytes, CrashReportView,
     CreatedShareResultBytes, CustomFieldInputBytes, CustomFieldView, CustomTrustedBrowserView,
-    DecodedQrResult, DecryptExportPreview, ExportBytesResult, ExportSelectionInput,
-    GeneratedRecoveryCodesBytes, GeneratedShamirKitBytes, IdentityDetailBytes, LiveTotpView,
+    CxfExportResult, CxfImportCommitView, CxfImportPreviewView, DecodedQrResult,
+    DecryptExportPreview, ExportBytesResult, ExportSelectionInput, Fido2AssertionRequestView,
+    Fido2SlotSummaryView, Fido2UnlockParamsView, GeneratedRecoveryCodesBytes,
+    GeneratedShamirKitBytes, IdentityDetailBytes, ItemTagsEntryView, LiveTotpView,
     LocalBackupResult, MobileEngineConstants, MobileError, MobileUnlockOutcome,
     NetworkActivityView, NoteDetailBytes, OfflineNotePolishView, OfflinePasswordAdviceView,
-    OfflineSecurityAuditView, PairedDeviceView, PasswordDetailBytes, PasswordHistoryMetaView,
-    PasswordInputBytes, PasswordSummaryView, PhishingFindingView, PhishingReportView,
-    PqbakMergeResult, ProfileSummaryView, QrMatrixView, QrSyncPayloadView, QsafeBinaryPeekView,
-    QsafeEntryView, QsafeIntegrityView, QsafeSummaryView, QsafeTextPreviewView, QsafeUnlockOutcome,
+    OfflineSecurityAuditView, OtpMigrationEntrySummary, OtpMigrationImportResult,
+    OtpMigrationPreviewView, PairedDeviceView, PakeFinishResultView, PakeStartView,
+    PasskeyAssertResult, PasskeyCreatePreviewView, PasskeyCreateResult, PasskeyGetMatchRequest,
+    PasskeySummaryView, PasswordDetailBytes, PasswordHistoryMetaView, PasswordInputBytes,
+    PasswordSummaryView, PhishingFindingView, PhishingReportView, PqbakMergeResult,
+    ProfileSummaryView, QrMatrixView, QrSyncPayloadView, QsafeBinaryPeekView, QsafeEntryView,
+    QsafeIntegrityView, QsafeSummaryView, QsafeTextPreviewView, QsafeUnlockOutcome,
     QuickShareConfigInput, QuickShareStartedBytes, QuickShareStatusView, RecoveryCodeStatusView,
     RemoteUpdateCheckView, RotatedOtpBytes, RotationResultView, SafeFdEntry, SettingsOverviewView,
     ShamirStatusView, ShareEntryView, ShareItemRef, ShareStatusView, StrengthReportView,
-    SyncOverviewView, SyncSummary, SyncthingStatusView, SyncthingSyncResult, TotpEntryView,
-    TrashEntryView, TunnelLogEntryView, TwofaEnrollmentBytes, TwofaStatusView, UpdateVerifyResult,
-    VaultHealthView, VaultItemSummaryView, WeakPasswordIssueView,
+    SyncOverviewView, SyncSummary, SyncthingStatusView, SyncthingSyncResult, TagFolderView,
+    TagsMergeResultView, TotpEntryView, TrashEntryView, TunnelLogEntryView, TwofaEnrollmentBytes,
+    TwofaStatusView, UpdateVerifyResult, VaultFileImportView, VaultFilePreviewBytes, VaultFileView,
+    VaultHealthView, VaultImportCommitView, VaultImportPreviewView, VaultImportSampleItem,
+    VaultImportSkippedItem, VaultItemSummaryView, WeakPasswordIssueView,
 };
 
 uniffi::setup_scaffolding!();
@@ -2658,6 +2671,473 @@ impl MobileVaultEngine {
             &expected_sha256,
             &dest_path,
         )
+    }
+
+    // ==================== PHASE 6A: ENCRYPTED FILE LOCKER (`SCR-25`) ====================
+
+    pub fn locker_list_files(
+        &self,
+        expected_epoch: u64,
+    ) -> Result<Vec<VaultFileView>, MobileError> {
+        self.with_unlocked(expected_epoch, locker_import_ops::locker_list)
+    }
+
+    pub fn locker_import_file(
+        &self,
+        expected_epoch: u64,
+        source_path: String,
+        notes: String,
+        shred_source: bool,
+    ) -> Result<VaultFileImportView, MobileError> {
+        let paths = self.active_config().paths;
+        self.with_unlocked(expected_epoch, |s| {
+            locker_import_ops::locker_import(s, &paths, &source_path, &notes, shred_source)
+        })
+    }
+
+    pub fn locker_preview_text(
+        &self,
+        expected_epoch: u64,
+        file_id: String,
+    ) -> Result<Vec<u8>, MobileError> {
+        let paths = self.active_config().paths;
+        self.with_unlocked(expected_epoch, |s| {
+            locker_import_ops::locker_preview_text(s, &paths, &file_id)
+        })
+    }
+
+    pub fn locker_preview_bytes(
+        &self,
+        expected_epoch: u64,
+        file_id: String,
+    ) -> Result<VaultFilePreviewBytes, MobileError> {
+        let paths = self.active_config().paths;
+        self.with_unlocked(expected_epoch, |s| {
+            locker_import_ops::locker_preview_bytes(s, &paths, &file_id)
+        })
+    }
+
+    pub fn locker_export_decrypted(
+        &self,
+        expected_epoch: u64,
+        file_id: String,
+        dest_path: String,
+    ) -> Result<String, MobileError> {
+        let paths = self.active_config().paths;
+        self.with_unlocked(expected_epoch, |s| {
+            locker_import_ops::locker_export(s, &paths, &file_id, &dest_path)
+        })
+    }
+
+    pub fn locker_delete_file(
+        &self,
+        expected_epoch: u64,
+        file_id: String,
+    ) -> Result<bool, MobileError> {
+        let paths = self.active_config().paths;
+        self.with_unlocked(expected_epoch, |s| {
+            locker_import_ops::locker_delete(s, &paths, &file_id)
+        })
+    }
+
+    // ==================== PHASE 6B: BULK IMPORT (`otpauth-migration://` + CSV/JSON/XML) ====================
+
+    pub fn preview_otpauth_migration(
+        &self,
+        raw_uri_utf8: Vec<u8>,
+    ) -> Result<OtpMigrationPreviewView, MobileError> {
+        locker_import_ops::preview_otpauth_migration(raw_uri_utf8)
+    }
+
+    pub fn import_otpauth_migration(
+        &self,
+        expected_epoch: u64,
+        raw_uri_utf8: Vec<u8>,
+        conflict_policy: String,
+    ) -> Result<OtpMigrationImportResult, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            locker_import_ops::import_otpauth_migration(s, raw_uri_utf8, &conflict_policy)
+        })
+    }
+
+    pub fn vault_import_preview(
+        &self,
+        expected_epoch: u64,
+        file_path: String,
+        format_hint: String,
+    ) -> Result<VaultImportPreviewView, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            locker_import_ops::vault_import_preview(s, &file_path, &format_hint)
+        })
+    }
+
+    pub fn vault_import_commit(
+        &self,
+        expected_epoch: u64,
+        file_path: String,
+        format_hint: String,
+        conflict_policy: String,
+        shred_source: bool,
+    ) -> Result<VaultImportCommitView, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            locker_import_ops::vault_import_commit(
+                s,
+                &file_path,
+                &format_hint,
+                &conflict_policy,
+                shred_source,
+            )
+        })
+    }
+
+    // ==================== PHASE 6D: ANDROID PASSKEYS (`WebAuthn` / `ES256` & `EdDSA`) ====================
+
+    pub fn privileged_browsers_allowlist_json(&self) -> String {
+        autofill_ops::privileged_browsers_allowlist_json(
+            Some(&self.app_files_dir),
+            &self.local_state,
+        )
+    }
+
+    pub fn passkey_list(
+        &self,
+        expected_epoch: u64,
+    ) -> Result<Vec<PasskeySummaryView>, MobileError> {
+        self.with_unlocked(expected_epoch, passkey_ops::list_passkeys)
+    }
+
+    pub fn passkey_delete(
+        &self,
+        expected_epoch: u64,
+        credential_id_b64: String,
+    ) -> Result<bool, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            passkey_ops::delete_passkey(s, &credential_id_b64)
+        })
+    }
+
+    pub fn passkey_preview_create(
+        &self,
+        expected_epoch: u64,
+        request_json: String,
+        caller_package: String,
+        caller_cert_sha256: String,
+        verified_origin: Option<String>,
+    ) -> Result<PasskeyCreatePreviewView, MobileError> {
+        self.with_unlocked(expected_epoch, |_| {
+            passkey_ops::preview_create(
+                Some(&self.app_files_dir),
+                &self.local_state,
+                &request_json,
+                &caller_package,
+                &caller_cert_sha256,
+                verified_origin.as_deref(),
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn passkey_create(
+        &self,
+        expected_epoch: u64,
+        request_json: String,
+        client_data_hash: Option<Vec<u8>>,
+        caller_package: String,
+        caller_cert_sha256: String,
+        verified_origin: Option<String>,
+    ) -> Result<PasskeyCreateResult, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            passkey_ops::create_passkey(
+                s,
+                Some(&self.app_files_dir),
+                &self.local_state,
+                &request_json,
+                client_data_hash.as_deref(),
+                &caller_package,
+                &caller_cert_sha256,
+                verified_origin.as_deref(),
+            )
+        })
+    }
+
+    pub fn passkey_match_for_get(
+        &self,
+        expected_epoch: u64,
+        req: PasskeyGetMatchRequest,
+    ) -> Result<Vec<PasskeySummaryView>, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            passkey_ops::match_for_get(s, Some(&self.app_files_dir), &self.local_state, &req)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn passkey_assert(
+        &self,
+        expected_epoch: u64,
+        credential_id_b64: String,
+        request_json: String,
+        client_data_hash: Option<Vec<u8>>,
+        caller_package: String,
+        caller_cert_sha256: String,
+        verified_origin: Option<String>,
+    ) -> Result<PasskeyAssertResult, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            passkey_ops::assert_passkey(
+                s,
+                Some(&self.app_files_dir),
+                &self.local_state,
+                &credential_id_b64,
+                &request_json,
+                client_data_hash.as_deref(),
+                &caller_package,
+                &caller_cert_sha256,
+                verified_origin.as_deref(),
+            )
+        })
+    }
+
+    // ==================== FIDO CXF / CXP CREDENTIAL EXCHANGE ====================
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn cxf_export(
+        &self,
+        expected_epoch: u64,
+        master_password_utf8: Vec<u8>,
+        export_passphrase_utf8: Vec<u8>,
+        allow_plaintext: bool,
+        include_passwords: bool,
+        include_passkeys: bool,
+        include_notes: bool,
+        include_cards: bool,
+        include_identities: bool,
+    ) -> Result<CxfExportResult, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            cxf_ops::export_cxf(
+                s,
+                master_password_utf8,
+                export_passphrase_utf8,
+                allow_plaintext,
+                include_passwords,
+                include_passkeys,
+                include_notes,
+                include_cards,
+                include_identities,
+            )
+        })
+    }
+
+    pub fn cxf_preview_import(
+        &self,
+        expected_epoch: u64,
+        file_path: String,
+        passphrase_utf8: Vec<u8>,
+    ) -> Result<CxfImportPreviewView, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            cxf_ops::preview_cxf_import(s, &file_path, passphrase_utf8)
+        })
+    }
+
+    pub fn cxf_commit_import(
+        &self,
+        expected_epoch: u64,
+        file_path: String,
+        passphrase_utf8: Vec<u8>,
+        conflict_policy: String,
+    ) -> Result<CxfImportCommitView, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            cxf_ops::commit_cxf_import(s, &file_path, passphrase_utf8, &conflict_policy)
+        })
+    }
+
+    // ==================== PHASE 6C: SYNCED TAGS & FOLDERS (CRDT LWW) ====================
+
+    pub fn tags_list(&self, expected_epoch: u64) -> Result<Vec<TagFolderView>, MobileError> {
+        self.with_unlocked(expected_epoch, tags_ops::list_tags)
+    }
+
+    pub fn tags_upsert(
+        &self,
+        expected_epoch: u64,
+        id: Option<String>,
+        name: String,
+        color_hex: String,
+        parent_id: Option<String>,
+    ) -> Result<TagFolderView, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            tags_ops::upsert_tag(s, &self.local_state, id, &name, &color_hex, parent_id)
+        })
+    }
+
+    pub fn tags_delete(&self, expected_epoch: u64, tag_id: String) -> Result<bool, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            tags_ops::delete_tag(s, &self.local_state, &tag_id)
+        })
+    }
+
+    pub fn tags_get_for_item(
+        &self,
+        expected_epoch: u64,
+        category: String,
+        row_id: String,
+    ) -> Result<Vec<String>, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            tags_ops::get_item_tag_ids(s, &category, &row_id)
+        })
+    }
+
+    pub fn tags_set_for_item(
+        &self,
+        expected_epoch: u64,
+        category: String,
+        row_id: String,
+        tag_ids: Vec<String>,
+    ) -> Result<Vec<String>, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            tags_ops::set_item_tag_ids(s, &self.local_state, &category, &row_id, &tag_ids)
+        })
+    }
+
+    pub fn tags_all_items_map(
+        &self,
+        expected_epoch: u64,
+    ) -> Result<Vec<ItemTagsEntryView>, MobileError> {
+        self.with_unlocked(expected_epoch, tags_ops::all_item_tags_map)
+    }
+
+    pub fn tags_export_sync_envelope(&self, expected_epoch: u64) -> Result<String, MobileError> {
+        self.with_unlocked(expected_epoch, tags_ops::export_sync_envelope)
+    }
+
+    pub fn tags_merge_sync_envelope(
+        &self,
+        expected_epoch: u64,
+        remote_json: String,
+    ) -> Result<TagsMergeResultView, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            tags_ops::merge_sync_envelope(s, &remote_json)
+        })
+    }
+
+    // ==================== PHASE 6E: FIDO2 CTAP2 & SPAKE2 PAKE ====================
+
+    pub fn fido2_build_get_info_cmd(&self) -> Vec<u8> {
+        fido2_ops::build_get_info_cmd()
+    }
+
+    pub fn fido2_build_get_key_agreement_cmd(&self) -> Vec<u8> {
+        fido2_ops::build_get_key_agreement_cmd()
+    }
+
+    pub fn fido2_build_make_credential_cmd(
+        &self,
+        user_label: String,
+        client_data_hash_32: Vec<u8>,
+    ) -> Result<Vec<u8>, MobileError> {
+        fido2_ops::build_make_credential_hmac_secret_cmd(&user_label, &client_data_hash_32)
+    }
+
+    pub fn fido2_build_get_assertion_cmd(
+        &self,
+        credential_id: Vec<u8>,
+        salt_32: Vec<u8>,
+        auth_key_x: Vec<u8>,
+        auth_key_y: Vec<u8>,
+    ) -> Result<Fido2AssertionRequestView, MobileError> {
+        fido2_ops::build_get_assertion_hmac_secret_cmd(
+            &credential_id,
+            &salt_32,
+            &auth_key_x,
+            &auth_key_y,
+        )
+    }
+
+    pub fn fido2_decrypt_hmac_secret(
+        &self,
+        aes_key: Vec<u8>,
+        encrypted_output: Vec<u8>,
+    ) -> Result<Vec<u8>, MobileError> {
+        fido2_ops::decrypt_hmac_secret_output(&aes_key, &encrypted_output)
+    }
+
+    pub fn fido2_list_slots(
+        &self,
+        expected_epoch: u64,
+    ) -> Result<Vec<Fido2SlotSummaryView>, MobileError> {
+        self.with_unlocked(expected_epoch, fido2_ops::list_fido2_slots)
+    }
+
+    pub fn fido2_list_locked_params(&self) -> Result<Vec<Fido2UnlockParamsView>, MobileError> {
+        let cfg = self.active_config();
+        fido2_ops::list_locked_fido2_params(&cfg)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn fido2_enroll_slot(
+        &self,
+        expected_epoch: u64,
+        master_password_utf8: Vec<u8>,
+        label: String,
+        credential_id: Vec<u8>,
+        salt_32: Vec<u8>,
+        raw_hw_secret_32: Vec<u8>,
+        bypass_totp: bool,
+    ) -> Result<String, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            fido2_ops::enroll_fido2_slot(
+                s,
+                master_password_utf8,
+                &label,
+                &credential_id,
+                &salt_32,
+                raw_hw_secret_32,
+                bypass_totp,
+            )
+        })
+    }
+
+    pub fn fido2_unlock_with_secret(
+        &self,
+        slot_id: String,
+        raw_hw_secret_32: Vec<u8>,
+    ) -> Result<MobileUnlockOutcome, MobileError> {
+        let cfg = self.active_config();
+        let (session, bypass_totp) =
+            fido2_ops::unlock_with_fido2_secret(&cfg, &slot_id, raw_hw_secret_32)?;
+        self.finalize_unlock_session(session, false, None, bypass_totp)
+    }
+
+    pub fn fido2_revoke_slot(
+        &self,
+        expected_epoch: u64,
+        master_password_utf8: Vec<u8>,
+        slot_id: String,
+    ) -> Result<bool, MobileError> {
+        self.with_unlocked(expected_epoch, |s| {
+            fido2_ops::revoke_fido2_slot(s, master_password_utf8, &slot_id)
+        })
+    }
+
+    pub fn pake_client_start(&self, pairing_code: String) -> Result<PakeStartView, MobileError> {
+        pake_ops::pake_client_start(&pairing_code)
+    }
+
+    pub fn pake_client_finish(
+        &self,
+        pairing_code: String,
+        client_public_b64: String,
+        client_ephemeral_b64: String,
+        server_public_b64: String,
+    ) -> Result<PakeFinishResultView, MobileError> {
+        pake_ops::pake_client_finish(
+            &pairing_code,
+            &client_public_b64,
+            &client_ephemeral_b64,
+            &server_public_b64,
+        )
+    }
+
+    pub fn pake_is_valid_lan_ip(&self, host_ip: String) -> bool {
+        pake_ops::is_valid_mdns_lan_ip(&host_ip)
     }
 
     /// Runtime sanity check for Android 15/16 16 KB page-size CI gate (`M1`).

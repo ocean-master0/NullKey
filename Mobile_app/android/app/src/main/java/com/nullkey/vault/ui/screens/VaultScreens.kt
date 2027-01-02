@@ -1,5 +1,6 @@
 package com.nullkey.vault.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,12 +11,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -23,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -51,6 +55,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
@@ -77,6 +82,7 @@ import uniffi.apm_mobile_ffi.NoteDetailBytes
 import uniffi.apm_mobile_ffi.PasswordDetailBytes
 import uniffi.apm_mobile_ffi.PasswordHistoryMetaView
 import uniffi.apm_mobile_ffi.PasswordInputBytes
+import uniffi.apm_mobile_ffi.TagFolderView
 import uniffi.apm_mobile_ffi.VaultItemSummaryView
 
 /**
@@ -102,6 +108,9 @@ fun VaultHomeScreen(
     onOpenTrash: () -> Unit,
 ) {
     var allItems by remember { mutableStateOf<List<VaultItemSummaryView>>(emptyList()) }
+    var tags by remember { mutableStateOf<List<TagFolderView>>(emptyList()) }
+    var itemTagMap by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    var selectedTagId by remember { mutableStateOf<String?>(null) }
     var showCreatePicker by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -109,6 +118,11 @@ fun VaultHomeScreen(
         runCatching { container.engine.listSummaries(epoch, "all", "") }
             .onSuccess { allItems = it; errorMsg = null }
             .onFailure { errorMsg = it.message }
+        runCatching {
+            tags = container.engine.tagsList(epoch)
+            itemTagMap = container.engine.tagsAllItemsMap(epoch)
+                .associate { "${it.category}:${it.rowId}" to it.tagIds }
+        }
     }
 
     LaunchedEffect(epoch) { reload() }
@@ -124,14 +138,16 @@ fun VaultHomeScreen(
         )
     }
 
-    val filtered = remember(allItems, selectedCategory, query) {
+    val filtered = remember(allItems, selectedCategory, selectedTagId, itemTagMap, query) {
         val q = query.trim().lowercase()
         allItems.filter { item ->
             val catMatch = selectedCategory == "all" || item.category == selectedCategory
+            val tagMatch = selectedTagId == null ||
+                itemTagMap["${item.category}:${item.rowId}"]?.contains(selectedTagId) == true
             val qMatch = q.isEmpty() ||
                 item.title.lowercase().contains(q) ||
                 item.subtitle.lowercase().contains(q)
-            catMatch && qMatch
+            catMatch && tagMatch && qMatch
         }
     }
 
@@ -195,6 +211,37 @@ fun VaultHomeScreen(
                         onClick = { onSelectedCategoryChange(key) },
                         label = { Text("$label (${counts[key] ?: 0})") },
                     )
+                }
+            }
+
+            if (tags.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = selectedTagId == null,
+                        onClick = { selectedTagId = null },
+                        label = { Text("All Tags") },
+                    )
+                    tags.forEach { t ->
+                        FilterChip(
+                            selected = selectedTagId == t.id,
+                            onClick = { selectedTagId = if (selectedTagId == t.id) null else t.id },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(parseTagColor(t.colorHex)),
+                                )
+                            },
+                            label = { Text(t.name) },
+                        )
+                    }
                 }
             }
 
@@ -344,11 +391,17 @@ fun ItemDetailScreen(
     var backupCodes by remember { mutableStateOf<List<BackupCodeBytes>>(emptyList()) }
     var history by remember { mutableStateOf<List<PasswordHistoryMetaView>>(emptyList()) }
     var customFields by remember { mutableStateOf<List<CustomFieldView>>(emptyList()) }
+    var allTags by remember { mutableStateOf<List<TagFolderView>>(emptyList()) }
+    var assignedTagIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isFav by remember { mutableStateOf(summary.isFavorite) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(epoch, summary) {
         runCatching {
+            if (summary.category != "backup") {
+                allTags = container.engine.tagsList(epoch)
+                assignedTagIds = container.engine.tagsGetForItem(epoch, summary.category, summary.rowId).toSet()
+            }
             when (summary.category) {
                 "password" -> {
                     val pid = summary.rowId.toLong()
@@ -428,6 +481,40 @@ fun ItemDetailScreen(
 
         if (statusMsg != null) {
             Text(statusMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+
+        if (summary.category != "backup" && allTags.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Label, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                allTags.forEach { t ->
+                    val active = assignedTagIds.contains(t.id)
+                    FilterChip(
+                        selected = active,
+                        onClick = {
+                            val next = if (active) assignedTagIds - t.id else assignedTagIds + t.id
+                            runCatching {
+                                container.engine.tagsSetForItem(epoch, summary.category, summary.rowId, next.toList())
+                            }.onSuccess { updated -> assignedTagIds = updated.toSet() }
+                                .onFailure { statusMsg = it.message }
+                        },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(parseTagColor(t.colorHex)),
+                            )
+                        },
+                        label = { Text(t.name) },
+                    )
+                }
+            }
         }
 
         pwdDetail?.let { p ->

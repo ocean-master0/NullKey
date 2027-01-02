@@ -299,19 +299,23 @@ dependencies = [
 name = "apm-mobile-ffi"
 version = "2.3.3"
 dependencies = [
+ "aes",
  "apm-cf-tunnel",
  "apm-core",
  "apm-crypto",
  "apm-services",
  "apm-share-relay",
  "base64 0.23.1",
+ "cbc",
  "chrono",
+ "curve25519-dalek",
  "ed25519-dalek",
  "hex",
  "hmac",
  "jni 0.22.4",
  "psl",
  "reqwest 0.13.5",
+ "ring",
  "rqrr",
  "rustls 0.23.49",
  "rustls-platform-verifier",

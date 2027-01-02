@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -437,6 +438,82 @@ fun UnlockScreen(
                 Icon(Icons.Rounded.Fingerprint, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(if (usedStrongBox) "Unlock with Biometrics (StrongBox)" else "Unlock with Biometrics (TEE)")
+            }
+        }
+
+        val fido2Params = remember {
+            runCatching { container.engine.fido2ListLockedParams() }.getOrDefault(emptyList())
+        }
+        if (fido2Params.isNotEmpty()) {
+            val firstKey = fido2Params.first()
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = {
+                    val act = context as? FragmentActivity ?: return@OutlinedButton
+                    val nfc = android.nfc.NfcAdapter.getDefaultAdapter(act)
+                    val usb = context.getSystemService(android.content.Context.USB_SERVICE) as android.hardware.usb.UsbManager
+                    val runUnlock: ((ByteArray) -> ByteArray) -> Unit = { sendCtap ->
+                        busy = true
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                try {
+                                    val credId = android.util.Base64.decode(firstKey.credentialIdB64, android.util.Base64.DEFAULT)
+                                    val salt = android.util.Base64.decode(firstKey.saltB64, android.util.Base64.DEFAULT)
+                                    val kaResp = sendCtap(container.engine.fido2BuildGetKeyAgreementCmd())
+                                    val (kx, ky) = com.nullkey.vault.fido.Fido2Transport.parseKeyAgreementXY(kaResp)
+                                    val assertReq = container.engine.fido2BuildGetAssertionCmd(credId, salt, kx, ky)
+                                    val assertResp = sendCtap(assertReq.ctap2Command)
+                                    val encHmac = com.nullkey.vault.fido.Fido2Transport.parseHmacSecretFromAssertion(assertResp)
+                                    val rawSecret = container.engine.fido2DecryptHmacSecret(assertReq.aesKey, encHmac)
+                                    try {
+                                        Result.success(container.engine.fido2UnlockWithSecret(firstKey.slotId, rawSecret.copyOf()))
+                                    } finally {
+                                        rawSecret.fill(0)
+                                    }
+                                } catch (t: Throwable) {
+                                    Result.failure(t)
+                                }
+                            }
+                            runCatching { nfc?.disableReaderMode(act) }
+                            res.onSuccess { out ->
+                                if (out.requiresTotpStep2) {
+                                    busy = false
+                                    onStep2Required(out.sessionEpoch)
+                                } else {
+                                    logoState = LogoState.Unlocking
+                                    delay(1200L)
+                                    busy = false
+                                    onUnlocked(out.sessionEpoch)
+                                }
+                            }.onFailure { err ->
+                                busy = false
+                                logoState = LogoState.Error
+                                errorMsg = err.message?.removePrefix("msg=") ?: "Security key unlock failed."
+                            }
+                        }
+                    }
+                    val usbDev = com.nullkey.vault.fido.Fido2Transport.findFidoUsbDevices(usb).firstOrNull()
+                    if (usbDev != null && usb.hasPermission(usbDev)) {
+                        runUnlock { cmd -> com.nullkey.vault.fido.Fido2Transport.transceiveUsb(usb, usbDev, cmd) }
+                    } else if (nfc != null && nfc.isEnabled) {
+                        errorMsg = "Tap '${firstKey.label}' on the back of your phone…"
+                        nfc.enableReaderMode(
+                            act,
+                            { tag -> runUnlock { cmd -> com.nullkey.vault.fido.Fido2Transport.transceiveNfc(tag, cmd) } },
+                            android.nfc.NfcAdapter.FLAG_READER_NFC_A or android.nfc.NfcAdapter.FLAG_READER_NFC_B or android.nfc.NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK,
+                            null,
+                        )
+                    } else {
+                        errorMsg = "Enable NFC or connect your USB-C security key first."
+                    }
+                },
+                enabled = !busy,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Rounded.Key, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Unlock with Security Key")
             }
         }
 
