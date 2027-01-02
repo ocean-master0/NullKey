@@ -1138,3 +1138,211 @@ pub fn restore_profile_from_pqbak(
         pre_restore_snapshot: None,
     })
 }
+
+// ==================== CAMERA-FREE 2-WAY SYNC (SPAKE2 + nk-lan-p2p v2) ====================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PakeWireClientHello {
+    client_pub_b64: String,
+    device_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PakeWireServerReply {
+    server_pub_b64: String,
+    profile_id: String,
+    server_fp_sha3: String,
+    server_confirm_mac_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PakeWireClientConfirm {
+    client_confirm_mac_b64: String,
+}
+
+async fn read_pake_frame<T: serde::de::DeserializeOwned>(
+    stream: &mut TcpStream,
+) -> Result<T, MobileError> {
+    use tokio::io::AsyncReadExt;
+    let mut len_buf = [0u8; 4];
+    timeout(Duration::from_secs(10), stream.read_exact(&mut len_buf))
+        .await
+        .map_err(|_| MobileError::SyncFailed {
+            msg: "PAKE response timeout".into(),
+        })?
+        .map_err(|e| MobileError::SyncFailed {
+            msg: format!("PAKE read failed: {e}"),
+        })?;
+    let len = u32::from_be_bytes(len_buf) as usize;
+    if len == 0 || len > 16 * 1024 {
+        return Err(MobileError::SyncFailed {
+            msg: "invalid PAKE frame length".into(),
+        });
+    }
+    let mut buf = vec![0u8; len];
+    timeout(Duration::from_secs(10), stream.read_exact(&mut buf))
+        .await
+        .map_err(|_| MobileError::SyncFailed {
+            msg: "PAKE body timeout".into(),
+        })?
+        .map_err(|e| MobileError::SyncFailed {
+            msg: format!("PAKE body read failed: {e}"),
+        })?;
+    serde_json::from_slice(&buf).map_err(|e| MobileError::SyncFailed {
+        msg: format!("invalid PAKE reply JSON: {e}"),
+    })
+}
+
+async fn write_pake_frame<T: Serialize>(
+    stream: &mut TcpStream,
+    msg: &T,
+) -> Result<(), MobileError> {
+    use tokio::io::AsyncWriteExt;
+    let body = serde_json::to_vec(msg).map_err(|e| MobileError::Internal {
+        msg: format!("PAKE encode failed: {e}"),
+    })?;
+    let len = (body.len() as u32).to_be_bytes();
+    timeout(Duration::from_secs(10), async {
+        stream.write_all(&len).await?;
+        stream.write_all(&body).await
+    })
+    .await
+    .map_err(|_| MobileError::SyncFailed {
+        msg: "PAKE write timeout".into(),
+    })?
+    .map_err(|e| MobileError::SyncFailed {
+        msg: format!("PAKE write failed: {e}"),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sync_pake_lan_peer(
+    app_root: &Path,
+    session: &VaultSession,
+    local_state: &LocalStateDb,
+    runtime: &tokio::runtime::Runtime,
+    profile_id: &str,
+    host: &str,
+    port: u16,
+    pairing_code: &str,
+    cancel: &AtomicBool,
+) -> Result<SyncSummary, MobileError> {
+    if session.is_duress {
+        return Err(MobileError::AuthFailed {
+            msg: "LAN sync is disabled in decoy session".into(),
+        });
+    }
+    let _ = validate_lan_host_ip(host)?;
+    let start = crate::pake_ops::pake_client_start(pairing_code)?;
+    let device_id = local_state.get_or_create_device_id()?;
+    let client_signing = load_or_create_device_signing_key(app_root, profile_id, session.dek())?;
+    let hosts = vec![host.trim().to_string()];
+    let hlc_now = Hlc::tick_local(None, (unix_now().max(0) as u64) * 1000, &device_id)?.to_wire();
+    let outbound_bundle = export_delta_bundle(&session.db, profile_id, &device_id, None, &hlc_now)?;
+    let items_sent = outbound_bundle.item_count();
+
+    let (srv_fp, inbound_bundle, commit) = runtime.block_on(async {
+        let mut stream = connect_validated_lan_hosts(&hosts, port, cancel).await?;
+        write_pake_frame(
+            &mut stream,
+            &PakeWireClientHello {
+                client_pub_b64: start.public_msg_b64.clone(),
+                device_id: device_id.clone(),
+            },
+        )
+        .await?;
+        let reply: PakeWireServerReply = read_pake_frame(&mut stream).await?;
+        if reply.profile_id != profile_id {
+            return Err(MobileError::ProfileMismatch {
+                msg: format!(
+                    "Desktop profile '{}' does not match active profile '{profile_id}'",
+                    reply.profile_id
+                ),
+            });
+        }
+        let (psk, _sas, confirm_key) = crate::pake_ops::pake_client_finish_with_key(
+            pairing_code,
+            &start.public_msg_b64,
+            &start.ephemeral_state_b64,
+            &reply.server_pub_b64,
+        )?;
+        let expected_srv = apm_crypto::kdf::hmac_sha3_256(&confirm_key, b"server-confirm")?;
+        let got_srv = B64
+            .decode(reply.server_confirm_mac_b64.trim())
+            .map_err(|_| MobileError::AuthFailed {
+                msg: "invalid server confirm MAC base64".into(),
+            })?;
+        if !apm_crypto::kdf::constant_time_eq(&expected_srv, &got_srv) {
+            return Err(MobileError::AuthFailed {
+                msg: "Pairing code mismatch — check the 6-digit code shown on Desktop.".into(),
+            });
+        }
+        let cli_mac = apm_crypto::kdf::hmac_sha3_256(&confirm_key, b"client-confirm")?;
+        write_pake_frame(
+            &mut stream,
+            &PakeWireClientConfirm {
+                client_confirm_mac_b64: B64.encode(cli_mac),
+            },
+        )
+        .await?;
+
+        let mut outcome = run_client_handshake(
+            &mut stream,
+            SyncMode::Sync,
+            profile_id,
+            &reply.server_fp_sha3,
+            &psk,
+            &device_id,
+            &client_signing,
+            cancel,
+        )
+        .await
+        .map_err(|e| map_sync_err(e, cancel))?;
+
+        outcome
+            .channel
+            .send_encrypted_json(&mut stream, cancel, &outbound_bundle)
+            .await
+            .map_err(|e| map_sync_err(e, cancel))?;
+        let inbound: VaultDeltaBundle = outcome
+            .channel
+            .recv_encrypted_json(&mut stream, cancel, SYNC_FRAME_TIMEOUT)
+            .await
+            .map_err(|e| map_sync_err(e, cancel))?;
+        let commit: SyncCommitEnd = outcome
+            .channel
+            .recv_encrypted_json(&mut stream, cancel, SYNC_FRAME_TIMEOUT)
+            .await
+            .map_err(|e| map_sync_err(e, cancel))?;
+        Ok::<_, MobileError>((outcome.server_fp_sha3, inbound, commit))
+    })?;
+
+    let apply_rep = apply_delta_bundle(
+        &session.db,
+        session.dek(),
+        profile_id,
+        &inbound_bundle,
+        &hlc_now,
+    )?;
+    if apply_rep.skipped_epoch_mismatch {
+        return Err(MobileError::RotationConflict {
+            msg: "Peer dek_epoch differs from local vault; confirm Full Key Rotation re-pair."
+                .into(),
+        });
+    }
+    let mut adjusted_commit = commit;
+    adjusted_commit.items_sent = adjusted_commit.items_sent.max(items_sent);
+    adjusted_commit.items_received = apply_rep.items_applied;
+    if apply_rep.twofa_downgrade_pending {
+        adjusted_commit.status = "twofa_downgrade_pending".into();
+    }
+    handle_sync_commit(
+        session,
+        local_state,
+        SyncMode::Sync,
+        profile_id,
+        &format!("desktop_{}", &srv_fp[..12.min(srv_fp.len())]),
+        &srv_fp,
+        adjusted_commit,
+    )
+}

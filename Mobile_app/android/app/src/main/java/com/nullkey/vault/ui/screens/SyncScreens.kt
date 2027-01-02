@@ -336,6 +336,22 @@ fun DesktopSyncScreen(
                 } else if (mdnsActive) {
                     Text("Scanning local Wi-Fi for _nullkey._tcp. peers…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hostInput,
+                        onValueChange = { hostInput = it },
+                        label = { Text("Desktop IP") },
+                        singleLine = true,
+                        modifier = Modifier.weight(2f),
+                    )
+                    OutlinedTextField(
+                        value = portInput,
+                        onValueChange = { portInput = it.filter(Char::isDigit) },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 OutlinedTextField(
                     value = pakeCode,
                     onValueChange = { pakeCode = it },
@@ -345,16 +361,37 @@ fun DesktopSyncScreen(
                 )
                 OutlinedButton(
                     onClick = {
-                        runCatching { container.engine.pakeClientStart(pakeCode.trim()) }
-                            .onSuccess { started ->
-                                pakeStatus = "PAKE ready (public: ${started.publicMsgB64.take(16)}…). Compare 6-digit SAS on Desktop."
+                        val port = portInput.toUShortOrNull()
+                        val targetHost = hostInput.trim()
+                        if (targetHost.isEmpty() || port == null || port == 0.toUShort()) {
+                            pakeStatus = "Select a discovered Desktop peer or enter host/port above first."
+                            return@OutlinedButton
+                        }
+                        busy = true
+                        pakeStatus = "Connecting via SPAKE2 + ML-KEM-1024…"
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    container.engine.syncPakeLanPeer(epoch, targetHost, port, pakeCode.trim())
+                                }
                             }
-                            .onFailure { pakeStatus = it.message ?: "Invalid pairing code." }
+                            busy = false
+                            res.onSuccess { s ->
+                                pakeStatus = "2-way sync complete! (sent ${s.itemsSent}, received ${s.itemsReceived}) incl. passkeys & tags."
+                                statusMsg = pakeStatus
+                                isError = false
+                                if (s.twofaDowngradePending) onTwofaDowngradeDetected()
+                                reload()
+                            }.onFailure { err ->
+                                pakeStatus = err.message?.removePrefix("msg=") ?: "PAKE sync failed."
+                                isError = true
+                            }
+                        }
                     },
-                    enabled = pakeCode.trim().length >= 6,
+                    enabled = !busy && pakeCode.trim().length >= 6,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Start SPAKE2 Handshake")
+                    Text("Sync via 6-Digit Code (No Camera)")
                 }
                 pakeStatus?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)

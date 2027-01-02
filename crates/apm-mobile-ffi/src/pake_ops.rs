@@ -75,6 +75,64 @@ fn derive_session_outputs(
     Ok((psk, format!("{sas_num:06}"), *confirm_key))
 }
 
+pub(crate) fn pake_client_finish_with_key(
+    pairing_code: &str,
+    client_public_b64: &str,
+    client_ephemeral_b64: &str,
+    server_public_b64: &str,
+) -> Result<PakeOutputs, MobileError> {
+    let w = password_scalar(pairing_code)?;
+    let n = generator_point(b"NullKey-SPAKE2-N-v1");
+    let x_bytes = Zeroizing::new(B64.decode(client_ephemeral_b64.trim()).map_err(|_| {
+        MobileError::InvalidInput {
+            msg: "invalid PAKE ephemeral state".into(),
+        }
+    })?);
+    let x_arr: [u8; 32] = x_bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| MobileError::InvalidInput {
+            msg: "PAKE ephemeral state must be 32 bytes".into(),
+        })?;
+    let x = Scalar::from_canonical_bytes(x_arr)
+        .into_option()
+        .ok_or_else(|| MobileError::InvalidInput {
+            msg: "non-canonical PAKE scalar".into(),
+        })?;
+    let pa: [u8; 32] = B64
+        .decode(client_public_b64.trim())
+        .map_err(|_| MobileError::InvalidInput {
+            msg: "invalid client PAKE public message".into(),
+        })?
+        .as_slice()
+        .try_into()
+        .map_err(|_| MobileError::InvalidInput {
+            msg: "client PAKE public message must be 32 bytes".into(),
+        })?;
+    let pb: [u8; 32] = B64
+        .decode(server_public_b64.trim())
+        .map_err(|_| MobileError::InvalidInput {
+            msg: "invalid server PAKE public message".into(),
+        })?
+        .as_slice()
+        .try_into()
+        .map_err(|_| MobileError::InvalidInput {
+            msg: "server PAKE public message must be 32 bytes".into(),
+        })?;
+    let p_b = CompressedRistretto(pb)
+        .decompress()
+        .ok_or_else(|| MobileError::AuthFailed {
+            msg: "invalid Ristretto point from peer".into(),
+        })?;
+    let shared_point = x * (p_b - w * n);
+    if shared_point == RistrettoPoint::default() {
+        return Err(MobileError::AuthFailed {
+            msg: "degenerate PAKE shared point rejected".into(),
+        });
+    }
+    derive_session_outputs(&pa, &pb, &shared_point.compress().0, &w.to_bytes())
+}
+
 /// Start client side of SPAKE2 pairing (returns ephemeral scalar secret + public message `pA`).
 pub fn pake_client_start(pairing_code: &str) -> Result<PakeStartView, MobileError> {
     let w = password_scalar(pairing_code)?;

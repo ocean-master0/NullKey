@@ -3140,6 +3140,32 @@ impl MobileVaultEngine {
         pake_ops::is_valid_mdns_lan_ip(&host_ip)
     }
 
+    pub fn sync_pake_lan_peer(
+        &self,
+        expected_epoch: u64,
+        host: String,
+        port: u16,
+        pairing_code: String,
+    ) -> Result<SyncSummary, MobileError> {
+        let profile_id = self.active_profile_id_str();
+        let rt = self.lazy_runtime()?;
+        self.with_unlocked(expected_epoch, |s| {
+            self.with_sync_cancel(|cancel| {
+                sync_ops::sync_pake_lan_peer(
+                    &self.app_files_dir,
+                    s,
+                    &self.local_state,
+                    rt,
+                    &profile_id,
+                    &host,
+                    port,
+                    &pairing_code,
+                    cancel,
+                )
+            })
+        })
+    }
+
     /// Runtime sanity check for Android 15/16 16 KB page-size CI gate (`M1`).
     pub fn smoke_self_test(&self) -> Result<String, MobileError> {
         let srv = ephemeral_hybrid_kem_generate();
