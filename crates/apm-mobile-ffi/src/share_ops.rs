@@ -28,6 +28,7 @@ use zeroize::Zeroizing;
 use crate::types::{
     CreatedShareResultBytes, MobileError, RotatedOtpBytes, ShareEntryView, ShareStatusView,
 };
+use crate::utilities_ops::format_reqwest_error;
 
 const SETTING_RELAY_URL: &str = "mobile_share_relay_url";
 const SETTING_SHARE_ADMIN_RECORDS: &str = "mobile_share_admin_v1";
@@ -111,7 +112,7 @@ fn build_http_client() -> Result<Client, MobileError> {
         .user_agent("NullKey-Mobile/1.1")
         .build()
         .map_err(|e| MobileError::Internal {
-            msg: format!("HTTP client init failed: {}", e.without_url()),
+            msg: format!("HTTP client init failed: {}", format_reqwest_error(&e)),
         })
 }
 
@@ -283,7 +284,7 @@ pub fn create_share(
             .send()
             .await
             .map_err(|e| MobileError::SyncFailed {
-                msg: format!("relay create failed: {}", e.without_url()),
+                msg: format!("relay create failed: {}", format_reqwest_error(&e)),
             })?;
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
@@ -373,7 +374,7 @@ pub fn extend_share(
             .send()
             .await
             .map_err(|e| MobileError::SyncFailed {
-                msg: format!("relay extend failed: {}", e.without_url()),
+                msg: format!("relay extend failed: {}", format_reqwest_error(&e)),
             })?;
         if !resp.status().is_success() {
             return Err(MobileError::SyncFailed {
@@ -425,7 +426,7 @@ pub fn regenerate_otp(
             .send()
             .await
             .map_err(|e| MobileError::SyncFailed {
-                msg: format!("relay OTP rotate failed: {}", e.without_url()),
+                msg: format!("relay OTP rotate failed: {}", format_reqwest_error(&e)),
             })?;
         if !resp.status().is_success() {
             return Err(MobileError::SyncFailed {
@@ -477,7 +478,7 @@ pub fn revoke_share(
         Err(e) => Err(MobileError::SyncFailed {
             msg: format!(
                 "relay unreachable during revoke ({}) — share may still be active",
-                e.without_url()
+                format_reqwest_error(&e)
             ),
         }),
     }

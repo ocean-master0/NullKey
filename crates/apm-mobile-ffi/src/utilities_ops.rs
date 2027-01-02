@@ -430,14 +430,33 @@ fn parse_mobile_semver(tag: &str) -> Option<(u64, u64, u64)> {
     Some((maj, min, pat))
 }
 
+/// Format a `reqwest::Error` with its full `.source()` chain while stripping any URL.
+pub(crate) fn format_reqwest_error(err: &reqwest::Error) -> String {
+    let mut parts = vec![err.without_url().to_string()];
+    let mut cur: Option<&dyn std::error::Error> = std::error::Error::source(err);
+    let mut depth = 0usize;
+    while let Some(src) = cur {
+        if depth >= 5 {
+            break;
+        }
+        let s = src.to_string();
+        if !s.is_empty() && parts.last() != Some(&s) {
+            parts.push(s);
+        }
+        cur = src.source();
+        depth += 1;
+    }
+    parts.join(": ")
+}
+
 fn build_updater_http_client() -> Result<Client, MobileError> {
     Client::builder()
         .use_rustls_tls()
         .timeout(Duration::from_secs(30))
-        .user_agent("NullKey-Mobile-Updater/1.1")
+        .user_agent("NullKey-Mobile-Updater/1.2")
         .build()
         .map_err(|e| MobileError::Internal {
-            msg: format!("HTTP client init failed: {}", e.without_url()),
+            msg: format!("HTTP client init failed: {}", format_reqwest_error(&e)),
         })
 }
 
@@ -460,11 +479,14 @@ pub fn check_github_mobile_update(
             .send()
             .await
             .map_err(|e| MobileError::Internal {
-                msg: format!("GitHub update check failed: {}", e.without_url()),
+                msg: format!("GitHub update check failed: {}", format_reqwest_error(&e)),
             })?;
         let status = resp.status();
         let raw_list = resp.bytes().await.map_err(|e| MobileError::Internal {
-            msg: format!("failed reading GitHub response: {}", e.without_url()),
+            msg: format!(
+                "failed reading GitHub response: {}",
+                format_reqwest_error(&e)
+            ),
         })?;
         let _ = net_guard.record_completed(
             local_state,
@@ -531,32 +553,38 @@ pub fn check_github_mobile_update(
             .send()
             .await
             .map_err(|e| MobileError::Internal {
-                msg: format!("failed downloading manifest.json: {}", e.without_url()),
+                msg: format!(
+                    "failed downloading manifest.json: {}",
+                    format_reqwest_error(&e)
+                ),
             })?
             .error_for_status()
             .map_err(|e| MobileError::Internal {
-                msg: format!("manifest.json HTTP error: {}", e.without_url()),
+                msg: format!("manifest.json HTTP error: {}", format_reqwest_error(&e)),
             })?
             .bytes()
             .await
             .map_err(|e| MobileError::Internal {
-                msg: format!("manifest.json read error: {}", e.without_url()),
+                msg: format!("manifest.json read error: {}", format_reqwest_error(&e)),
             })?;
         let s_bytes = client
             .get(&sig_asset.browser_download_url)
             .send()
             .await
             .map_err(|e| MobileError::Internal {
-                msg: format!("failed downloading manifest.json.sig: {}", e.without_url()),
+                msg: format!(
+                    "failed downloading manifest.json.sig: {}",
+                    format_reqwest_error(&e)
+                ),
             })?
             .error_for_status()
             .map_err(|e| MobileError::Internal {
-                msg: format!("manifest.json.sig HTTP error: {}", e.without_url()),
+                msg: format!("manifest.json.sig HTTP error: {}", format_reqwest_error(&e)),
             })?
             .bytes()
             .await
             .map_err(|e| MobileError::Internal {
-                msg: format!("manifest.json.sig read error: {}", e.without_url()),
+                msg: format!("manifest.json.sig read error: {}", format_reqwest_error(&e)),
             })?;
         let _ = net_guard.record_completed(
             local_state,
@@ -641,11 +669,11 @@ pub fn download_and_verify_update_apk(
             .send()
             .await
             .map_err(|e| MobileError::Internal {
-                msg: format!("APK download failed: {}", e.without_url()),
+                msg: format!("APK download failed: {}", format_reqwest_error(&e)),
             })?
             .error_for_status()
             .map_err(|e| MobileError::Internal {
-                msg: format!("APK download HTTP error: {}", e.without_url()),
+                msg: format!("APK download HTTP error: {}", format_reqwest_error(&e)),
             })?;
         let mut file = std::fs::File::create(&tmp).map_err(|e| MobileError::Internal {
             msg: format!("failed creating APK staging file: {e}"),
@@ -653,7 +681,7 @@ pub fn download_and_verify_update_apk(
         let mut hasher = Sha256::new();
         let mut total: u64 = 0;
         while let Some(chunk) = resp.chunk().await.map_err(|e| MobileError::Internal {
-            msg: format!("APK stream error: {}", e.without_url()),
+            msg: format!("APK stream error: {}", format_reqwest_error(&e)),
         })? {
             total = total.saturating_add(chunk.len() as u64);
             if total > MAX_UPDATE_APK_BYTES {
