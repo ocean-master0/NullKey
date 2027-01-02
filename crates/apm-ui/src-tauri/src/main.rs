@@ -336,6 +336,15 @@ fn main() {
             commands::sync_p2p::sync_p2p_upgrade_to_v3_sync,
             commands::sync_p2p::sync_p2p_start_session,
             commands::sync_p2p::sync_p2p_stop_session,
+            // Camera-Free SPAKE2 + mDNS Sync + Synced Passkeys & Tags
+            commands::sync_pake::sync_p2p_pake_status,
+            commands::sync_pake::sync_p2p_start_pake_session,
+            commands::sync_pake::sync_p2p_stop_pake_session,
+            commands::sync_pake::sync_p2p_list_passkeys,
+            commands::sync_pake::sync_p2p_delete_passkey,
+            commands::sync_pake::sync_p2p_list_tags,
+            commands::sync_pake::sync_p2p_upsert_tag,
+            commands::sync_pake::sync_p2p_delete_tag,
             // AI Assistant & Local Gemma 3 Model Manager
             commands::ai::ai_status,
             commands::ai::ai_chat,

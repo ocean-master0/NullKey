@@ -16,7 +16,10 @@ import {
   callIpc,
   parseIpcError,
   type CloudFileInfo,
+  type DesktopPasskeySummary,
+  type DesktopTagView,
   type P2pSyncStatusView,
+  type PakeSessionSnapshot,
   type SyncStatusView,
 } from "../../lib/ipc";
 
@@ -36,6 +39,28 @@ export const SyncWorkspace: React.FC = () => {
   const [p2pError, setP2pError] = useState<string | null>(null);
   const [p2pZoomed, setP2pZoomed] = useState(false);
   const [nowUnix, setNowUnix] = useState(() => Math.floor(Date.now() / 1000));
+  const [pakeStatus, setPakeStatus] = useState<PakeSessionSnapshot | null>(null);
+  const [pakeBusy, setPakeBusy] = useState(false);
+  const [pakeError, setPakeError] = useState<string | null>(null);
+  const [passkeys, setPasskeys] = useState<DesktopPasskeySummary[]>([]);
+  const [tags, setTags] = useState<DesktopTagView[]>([]);
+  const [newTagName, setNewTagName] = useState("");
+  const [newTagColor, setNewTagColor] = useState("#047857");
+
+  const loadSyncedExtras = async () => {
+    try {
+      const [pks, tgs, pkst] = await Promise.all([
+        callIpc<DesktopPasskeySummary[]>("sync_p2p_list_passkeys"),
+        callIpc<DesktopTagView[]>("sync_p2p_list_tags"),
+        callIpc<PakeSessionSnapshot>("sync_p2p_pake_status"),
+      ]);
+      setPasskeys(pks);
+      setTags(tgs);
+      setPakeStatus(pkst);
+    } catch {
+      // Non-fatal if locked or unavailable.
+    }
+  };
 
   const loadP2pStatus = async () => {
     try {
@@ -66,7 +91,62 @@ export const SyncWorkspace: React.FC = () => {
   useEffect(() => {
     loadStatus();
     loadP2pStatus();
+    loadSyncedExtras();
   }, []);
+
+  useEffect(() => {
+    if (!pakeStatus?.active) return;
+    const poll = window.setInterval(() => {
+      setNowUnix(Math.floor(Date.now() / 1000));
+      void loadSyncedExtras();
+    }, 1000);
+    return () => window.clearInterval(poll);
+  }, [pakeStatus?.active]);
+
+  const handleStartPake = async () => {
+    setPakeBusy(true);
+    setPakeError(null);
+    try {
+      const st = await callIpc<PakeSessionSnapshot>("sync_p2p_start_pake_session", {
+        preferredHost: p2pHost.trim() || null,
+      });
+      setNowUnix(Math.floor(Date.now() / 1000));
+      setPakeStatus(st);
+    } catch (err) {
+      setPakeError(parseIpcError(err).message);
+    } finally {
+      setPakeBusy(false);
+    }
+  };
+
+  const handleStopPake = async () => {
+    setPakeBusy(true);
+    setPakeError(null);
+    try {
+      await callIpc("sync_p2p_stop_pake_session");
+      await loadSyncedExtras();
+    } catch (err) {
+      setPakeError(parseIpcError(err).message);
+    } finally {
+      setPakeBusy(false);
+    }
+  };
+
+  const handleAddTag = async () => {
+    if (!newTagName.trim()) return;
+    try {
+      await callIpc("sync_p2p_upsert_tag", {
+        id: null,
+        name: newTagName.trim(),
+        colorHex: newTagColor,
+        parentId: null,
+      });
+      setNewTagName("");
+      await loadSyncedExtras();
+    } catch (err) {
+      setPakeError(parseIpcError(err).message);
+    }
+  };
 
   useEffect(() => {
     if (!p2pStatus?.active) return;
@@ -478,6 +558,180 @@ export const SyncWorkspace: React.FC = () => {
               </Button>
             </div>
           )}
+        </div>
+
+        {/* Camera-Free LAN Sync (SPAKE2 + mDNS) */}
+        <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                Camera-Free 2-Way Sync (6-Digit Code + mDNS)
+              </h3>
+              <p className="text-[12px] text-[var(--text-secondary)]">
+                Broadcasts <code>_nullkey._tcp.local.</code> over local Wi-Fi and uses RFC 9382
+                Ristretto255 SPAKE2 before <code>ML-KEM-1024 + X25519</code> — syncs passwords,
+                notes, cards, passkeys &amp; tags without a camera.
+              </p>
+            </div>
+            {!pakeStatus?.active ? (
+              <Button size="sm" variant="primary" disabled={pakeBusy} onClick={handleStartPake}>
+                Start 6-Digit Pairing
+              </Button>
+            ) : (
+              <Button size="sm" variant="danger" disabled={pakeBusy} onClick={handleStopPake}>
+                Stop Code Sync
+              </Button>
+            )}
+          </div>
+          {pakeError && (
+            <div className="rounded-[8px] border border-red-500/25 bg-red-500/10 px-3 py-2 text-[12px] text-[var(--danger)]">
+              {pakeError}
+            </div>
+          )}
+          {pakeStatus?.active && pakeStatus.pairing_code && (
+            <div className="flex flex-wrap items-center gap-6 rounded-[8px] border border-emerald-500/25 bg-emerald-500/10 p-4">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
+                  Pairing Code
+                </div>
+                <div className="font-secret text-[28px] font-bold tracking-[0.2em] text-[var(--accent-primary)]">
+                  {pakeStatus.pairing_code}
+                </div>
+              </div>
+              <div className="text-[12px] text-[var(--text-secondary)] space-y-1">
+                <div>
+                  LAN Host:{" "}
+                  <span className="font-secret text-[var(--text-primary)]">
+                    {pakeStatus.hosts.join(", ")}:{pakeStatus.port}
+                  </span>
+                </div>
+                <div>
+                  mDNS:{" "}
+                  <span className="text-[var(--text-primary)]">
+                    {pakeStatus.mdns_active ? "Broadcasting (_nullkey._tcp.)" : "Manual IP mode"}
+                  </span>
+                </div>
+                {pakeStatus.sas_code && (
+                  <div>
+                    Verify SAS:{" "}
+                    <span className="font-secret font-bold text-[var(--accent-primary)]">
+                      {pakeStatus.sas_code}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {pakeStatus?.last_message && !pakeStatus.active && (
+            <div className="text-[12px] text-[var(--text-secondary)]">
+              {pakeStatus.last_message}
+            </div>
+          )}
+        </div>
+
+        {/* Synced Passkeys & CRDT Tags */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                Synced Passkeys ({passkeys.length})
+              </h3>
+              <Button size="sm" variant="ghost" onClick={loadSyncedExtras}>
+                Refresh
+              </Button>
+            </div>
+            {passkeys.length === 0 ? (
+              <p className="text-[12px] text-[var(--text-muted)]">
+                No synced passkeys yet. Create passkeys on Android and run 2-way sync.
+              </p>
+            ) : (
+              <div className="max-h-[180px] overflow-y-auto divide-y divide-[var(--border-hairline)]">
+                {passkeys.map((pk) => (
+                  <div
+                    key={pk.credential_id_b64}
+                    className="py-2 flex items-center justify-between gap-2 text-[12px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-[var(--text-primary)] truncate">
+                        {pk.rp_name || pk.rp_id} · {pk.algorithm_name}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                        {pk.rp_id} — {pk.user_name || pk.user_display_name} (used {pk.sign_count}×)
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() =>
+                        callIpc("sync_p2p_delete_passkey", {
+                          credentialIdB64: pk.credential_id_b64,
+                        })
+                          .then(loadSyncedExtras)
+                          .catch((err) => setPakeError(parseIpcError(err).message))
+                      }
+                    >
+                      <Trash size={13} />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-2.5">
+            <h3 className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+              Synced Tags &amp; Folders ({tags.length})
+            </h3>
+            <div className="flex gap-2">
+              <TextInput
+                value={newTagName}
+                onChange={(e) => setNewTagName(e.target.value)}
+                placeholder="New tag (e.g. Work)"
+              />
+              <input
+                type="color"
+                value={newTagColor}
+                onChange={(e) => setNewTagColor(e.target.value)}
+                className="h-9 w-10 rounded border border-[var(--border-hairline)] bg-transparent cursor-pointer"
+                title="Tag color"
+              />
+              <Button size="sm" variant="secondary" onClick={handleAddTag}>
+                Add
+              </Button>
+            </div>
+            {tags.length === 0 ? (
+              <p className="text-[12px] text-[var(--text-muted)]">
+                No tags yet. Tags merge via HLC CRDT across PC &amp; Android.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {tags.map((t) => (
+                  <span
+                    key={t.id}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11.5px]"
+                  >
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: t.color_hex }}
+                    />
+                    {t.name} ({t.item_count})
+                    <button
+                      type="button"
+                      onClick={() =>
+                        callIpc("sync_p2p_delete_tag", { tagId: t.id })
+                          .then(loadSyncedExtras)
+                          .catch((err) => setPakeError(parseIpcError(err).message))
+                      }
+                      className="text-[var(--text-muted)] hover:text-[var(--danger)] ml-0.5"
+                      title="Delete tag"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Auto-Sync Config */}

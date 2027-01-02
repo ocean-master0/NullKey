@@ -17,6 +17,7 @@ use apm_crypto::aead::{decrypt_v3_field_b64, encrypt_v3_field_b64};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::db::Database;
 use crate::error::{Result, VaultError};
@@ -28,6 +29,188 @@ use crate::sync_delta::{
 const CTX_PASSWORD: &[u8] = b"password";
 const AAD_PASSWORD: &[u8] = b"passwords:password:3";
 const SETTING_PENDING_TWOFA_DOWNGRADE: &str = "pending_twofa_downgrade";
+pub const SETTING_PASSKEYS_V1: &str = "mobile_passkeys_v1";
+pub const CTX_PASSKEY_V1: &[u8] = b"apm/v3/passkey";
+pub const AAD_PASSKEY_V1: &[u8] = b"mobile_passkeys_v1";
+pub const SETTING_TAGS_V1: &str = "mobile_tags_v1";
+pub const CTX_TAGS_V1: &[u8] = b"apm/v3/tags";
+pub const AAD_TAGS_V1: &[u8] = b"mobile_tags_v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SyncPasskeyRecord {
+    credential_id_b64: String,
+    rp_id: String,
+    #[serde(default)]
+    rp_name: String,
+    #[serde(default)]
+    user_handle_b64: String,
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    user_display_name: String,
+    alg: i64,
+    priv_key_b64: String,
+    #[serde(default)]
+    sign_count: u32,
+    #[serde(default)]
+    created_at_unix: i64,
+    #[serde(default)]
+    last_used_at_unix: i64,
+    #[serde(default)]
+    deleted: bool,
+    #[serde(default)]
+    updated_at_unix: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct SyncTagStore {
+    #[serde(default)]
+    tags: std::collections::BTreeMap<String, SyncTagRecord>,
+    #[serde(default)]
+    assignments:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, SyncTagEdge>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SyncTagRecord {
+    id: String,
+    name: String,
+    color_hex: String,
+    #[serde(default)]
+    parent_id: Option<String>,
+    #[serde(default)]
+    deleted: bool,
+    updated_hlc: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SyncTagEdge {
+    assigned: bool,
+    updated_hlc: String,
+}
+
+fn read_setting_raw(conn: &rusqlite::Connection, key: &str) -> Option<String> {
+    let raw: Option<String> = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()
+        .ok()
+        .flatten();
+    match raw {
+        Some(s) if s.trim() != "null" => serde_json::from_str::<String>(&s).ok(),
+        _ => None,
+    }
+}
+
+fn write_setting_raw(tx: &rusqlite::Transaction<'_>, key: &str, enc: &str) -> Result<()> {
+    let json = serde_json::to_string(enc)
+        .map_err(|e| VaultError::Storage(format!("serialize setting {key}: {e}")))?;
+    tx.execute(
+        "INSERT INTO settings (key, value, updated_at)
+         VALUES (?1, ?2, CURRENT_TIMESTAMP)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP",
+        params![key, json],
+    )?;
+    Ok(())
+}
+
+fn merge_passkeys_encrypted(
+    local_enc: Option<&str>,
+    remote_enc: &str,
+    vault_dek: &[u8; 32],
+) -> Result<(String, u64)> {
+    let remote_json = decrypt_v3_field_b64(remote_enc, vault_dek, CTX_PASSKEY_V1, AAD_PASSKEY_V1)?;
+    let remote_list: Vec<SyncPasskeyRecord> = serde_json::from_str(&remote_json)
+        .map_err(|e| VaultError::Storage(format!("invalid remote passkeys store: {e}")))?;
+
+    let mut merged: std::collections::BTreeMap<String, SyncPasskeyRecord> =
+        std::collections::BTreeMap::new();
+    if let Some(loc) = local_enc
+        && let Ok(loc_json) = decrypt_v3_field_b64(loc, vault_dek, CTX_PASSKEY_V1, AAD_PASSKEY_V1)
+        && let Ok(loc_list) = serde_json::from_str::<Vec<SyncPasskeyRecord>>(&loc_json)
+    {
+        for p in loc_list {
+            merged.insert(p.credential_id_b64.clone(), p);
+        }
+    }
+
+    let mut applied = 0u64;
+    for r in remote_list {
+        let r_ts = r.updated_at_unix.max(r.last_used_at_unix);
+        let take = match merged.get(&r.credential_id_b64) {
+            None => true,
+            Some(l) => {
+                let l_ts = l.updated_at_unix.max(l.last_used_at_unix);
+                r_ts > l_ts
+                    || (r_ts == l_ts && (r.sign_count > l.sign_count || (r.deleted && !l.deleted)))
+            }
+        };
+        if take {
+            merged.insert(r.credential_id_b64.clone(), r);
+            applied += 1;
+        }
+    }
+
+    let out_vec: Vec<SyncPasskeyRecord> = merged.into_values().collect();
+    let json = Zeroizing::new(
+        serde_json::to_string(&out_vec)
+            .map_err(|e| VaultError::Storage(format!("serialize merged passkeys: {e}")))?,
+    );
+    let enc = encrypt_v3_field_b64(&json, vault_dek, CTX_PASSKEY_V1, AAD_PASSKEY_V1)?;
+    Ok((enc, applied))
+}
+
+fn merge_tags_encrypted(
+    local_enc: Option<&str>,
+    remote_enc: &str,
+    vault_dek: &[u8; 32],
+) -> Result<(String, u64)> {
+    let remote_json = decrypt_v3_field_b64(remote_enc, vault_dek, CTX_TAGS_V1, AAD_TAGS_V1)?;
+    let remote: SyncTagStore = serde_json::from_str(&remote_json)
+        .map_err(|e| VaultError::Storage(format!("invalid remote tags store: {e}")))?;
+
+    let mut local = if let Some(loc) = local_enc
+        && let Ok(loc_json) = decrypt_v3_field_b64(loc, vault_dek, CTX_TAGS_V1, AAD_TAGS_V1)
+        && let Ok(store) = serde_json::from_str::<SyncTagStore>(&loc_json)
+    {
+        store
+    } else {
+        SyncTagStore::default()
+    };
+
+    let mut applied = 0u64;
+    for (tid, rtag) in remote.tags {
+        let take = match local.tags.get(&tid) {
+            None => true,
+            Some(ltag) => rtag.updated_hlc > ltag.updated_hlc,
+        };
+        if take {
+            local.tags.insert(tid, rtag);
+            applied += 1;
+        }
+    }
+    for (uuid, redges) in remote.assignments {
+        let ledges = local.assignments.entry(uuid).or_default();
+        for (tid, redge) in redges {
+            let take = match ledges.get(&tid) {
+                None => true,
+                Some(ledge) => redge.updated_hlc > ledge.updated_hlc,
+            };
+            if take {
+                ledges.insert(tid, redge);
+                applied += 1;
+            }
+        }
+    }
+
+    let json = Zeroizing::new(
+        serde_json::to_string(&local)
+            .map_err(|e| VaultError::Storage(format!("serialize merged tags: {e}")))?,
+    );
+    let enc = encrypt_v3_field_b64(&json, vault_dek, CTX_TAGS_V1, AAD_TAGS_V1)?;
+    Ok((enc, applied))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PasswordDeltaRow {
@@ -216,6 +399,12 @@ pub struct VaultDeltaBundle {
     pub recovery_codes: Vec<RecoveryCodeDeltaRow>,
     #[serde(default)]
     pub key_rotation_cert: Option<KeyRotationCert>,
+    /// Optional encrypted `settings["mobile_passkeys_v1"]` blob (backward-compatible with `v1.3.0`).
+    #[serde(default)]
+    pub passkeys_store_enc: Option<String>,
+    /// Optional encrypted `settings["mobile_tags_v1"]` blob (backward-compatible with `v1.3.0`).
+    #[serde(default)]
+    pub tags_store_enc: Option<String>,
 }
 
 impl VaultDeltaBundle {
@@ -229,7 +418,9 @@ impl VaultDeltaBundle {
             + self.backup_codes.len()
             + self.qsafe_anchors.len()
             + self.recovery_codes.len()
-            + usize::from(self.twofa_state.is_some())) as u64
+            + usize::from(self.twofa_state.is_some())
+            + usize::from(self.passkeys_store_enc.is_some())
+            + usize::from(self.tags_store_enc.is_some())) as u64
     }
 
     pub fn empty(profile_id: &str, device_id: &str, dek_epoch: u64, final_hlc: &str) -> Self {
@@ -250,6 +441,8 @@ impl VaultDeltaBundle {
             twofa_state: None,
             recovery_codes: Vec::new(),
             key_rotation_cert: None,
+            passkeys_store_enc: None,
+            tags_store_enc: None,
         }
     }
 }
@@ -577,6 +770,9 @@ pub fn export_delta_bundle(
             bundle.recovery_codes.push(r?);
         }
     }
+
+    bundle.passkeys_store_enc = read_setting_raw(&conn, SETTING_PASSKEYS_V1);
+    bundle.tags_store_enc = read_setting_raw(&conn, SETTING_TAGS_V1);
 
     Ok(bundle)
 }
@@ -1413,6 +1609,28 @@ pub fn apply_delta_bundle(
             )?;
         }
 
+        // 9b. Synced Passkeys (`settings["mobile_passkeys_v1"]`, union + sign_count/tombstone CRDT)
+        if let Some(ref remote_pk_enc) = bundle.passkeys_store_enc {
+            let local_pk_enc = read_setting_raw(&tx, SETTING_PASSKEYS_V1);
+            let (merged_enc, applied) =
+                merge_passkeys_encrypted(local_pk_enc.as_deref(), remote_pk_enc, vault_dek)?;
+            if applied > 0 || local_pk_enc.is_none() {
+                write_setting_raw(&tx, SETTING_PASSKEYS_V1, &merged_enc)?;
+                report.items_applied += applied;
+            }
+        }
+
+        // 9c. Synced Tags & Folders (`settings["mobile_tags_v1"]`, HLC LWW CRDT)
+        if let Some(ref remote_tags_enc) = bundle.tags_store_enc {
+            let local_tags_enc = read_setting_raw(&tx, SETTING_TAGS_V1);
+            let (merged_enc, applied) =
+                merge_tags_encrypted(local_tags_enc.as_deref(), remote_tags_enc, vault_dek)?;
+            if applied > 0 || local_tags_enc.is_none() {
+                write_setting_raw(&tx, SETTING_TAGS_V1, &merged_enc)?;
+                report.items_applied += applied;
+            }
+        }
+
         tx.commit()?;
     }
 
@@ -1563,5 +1781,77 @@ mod tests {
                 )
                 .unwrap();
         assert_eq!(stored_used, Some(500));
+    }
+
+    #[test]
+    fn passkeys_and_tags_crdt_merge_roundtrip() {
+        let dir = TempDir::new().unwrap();
+        let cfg = AppConfig {
+            security: SecurityConfig::default(),
+            paths: PathConfig::from_base(dir.path()),
+        };
+        cfg.paths.ensure_dirs().unwrap();
+        let v = VaultSession::create_new(&cfg, "M4st3r#Sync!2027").unwrap();
+        migrate_db_to_v3_sync_schema(&v.db, v.dek(), "desktop").unwrap();
+
+        let pk_json = serde_json::json!([{
+            "credential_id_b64": "cred-abc",
+            "rp_id": "github.com",
+            "rp_name": "GitHub",
+            "user_handle_b64": "dQ",
+            "user_name": "octocat",
+            "user_display_name": "Octocat",
+            "alg": -7,
+            "priv_key_b64": "c2Vj",
+            "sign_count": 3,
+            "created_at_unix": 100,
+            "last_used_at_unix": 200
+        }])
+        .to_string();
+        let pk_enc =
+            encrypt_v3_field_b64(&pk_json, v.dek(), CTX_PASSKEY_V1, AAD_PASSKEY_V1).unwrap();
+
+        let tags_json = serde_json::json!({
+            "tags": {
+                "t1": {
+                    "id": "t1",
+                    "name": "Work",
+                    "color_hex": "#047857",
+                    "parent_id": null,
+                    "deleted": false,
+                    "updated_hlc": "0000000000001000:00000000:phone"
+                }
+            },
+            "assignments": {
+                "u1": { "t1": { "assigned": true, "updated_hlc": "0000000000001000:00000000:phone" } }
+            }
+        })
+        .to_string();
+        let tags_enc = encrypt_v3_field_b64(&tags_json, v.dek(), CTX_TAGS_V1, AAD_TAGS_V1).unwrap();
+
+        let mut bundle =
+            VaultDeltaBundle::empty("default", "phone", 1, "0000000000001000:00000000:phone");
+        bundle.passkeys_store_enc = Some(pk_enc);
+        bundle.tags_store_enc = Some(tags_enc);
+        let rep = apply_delta_bundle(
+            &v.db,
+            v.dek(),
+            "default",
+            &bundle,
+            "0000000000001000:00000000:phone",
+        )
+        .unwrap();
+        assert!(rep.items_applied >= 3);
+
+        let exported = export_delta_bundle(
+            &v.db,
+            "default",
+            "desktop",
+            None,
+            "0000000000002000:00000000:desktop",
+        )
+        .unwrap();
+        assert!(exported.passkeys_store_enc.is_some());
+        assert!(exported.tags_store_enc.is_some());
     }
 }

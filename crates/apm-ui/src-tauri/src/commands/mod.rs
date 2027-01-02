@@ -23,5 +23,6 @@ pub mod settings;
 pub mod share;
 pub mod sync;
 pub mod sync_p2p;
+pub mod sync_pake;
 pub mod twofa;
 pub mod updater;

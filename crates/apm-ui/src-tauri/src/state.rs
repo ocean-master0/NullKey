@@ -195,6 +195,8 @@ pub struct AppState {
     pub safe_write_busy: HashSet<String>,
     pub p2p_sync_cancel: Option<Arc<AtomicBool>>,
     pub p2p_sync_state: Arc<std::sync::Mutex<crate::commands::sync_p2p::P2pSessionSnapshot>>,
+    pub pake_sync_cancel: Option<Arc<AtomicBool>>,
+    pub pake_sync_state: Arc<std::sync::Mutex<crate::commands::sync_pake::PakeSessionSnapshot>>,
 }
 
 pub type SharedState = Arc<RwLock<AppState>>;
@@ -361,6 +363,10 @@ impl AppState {
             p2p_sync_cancel: None,
             p2p_sync_state: Arc::new(std::sync::Mutex::new(
                 crate::commands::sync_p2p::P2pSessionSnapshot::idle(),
+            )),
+            pake_sync_cancel: None,
+            pake_sync_state: Arc::new(std::sync::Mutex::new(
+                crate::commands::sync_pake::PakeSessionSnapshot::idle(),
             )),
         }
     }
@@ -736,6 +742,12 @@ impl AppState {
         }
         if let Ok(mut snap) = self.p2p_sync_state.lock() {
             *snap = crate::commands::sync_p2p::P2pSessionSnapshot::idle();
+        }
+        if let Some(flag) = self.pake_sync_cancel.take() {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }
+        if let Ok(mut snap) = self.pake_sync_state.lock() {
+            *snap = crate::commands::sync_pake::PakeSessionSnapshot::idle();
         }
         self.session = None;
         self.pending_totp = None;

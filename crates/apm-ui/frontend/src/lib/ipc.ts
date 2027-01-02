@@ -1054,3 +1054,37 @@ export interface SafeIntegrityReport {
   checked_entries: number;
   checked_at_unix: number;
 }
+
+export interface PakeSessionSnapshot {
+  active: boolean;
+  state: string;
+  pairing_code: string | null;
+  sas_code: string | null;
+  profile_id: string | null;
+  hosts: string[];
+  port: number | null;
+  exp_unix: number | null;
+  mdns_active: boolean;
+  last_message: string | null;
+}
+
+export interface DesktopPasskeySummary {
+  credential_id_b64: string;
+  rp_id: string;
+  rp_name: string;
+  user_name: string;
+  user_display_name: string;
+  algorithm_name: string;
+  sign_count: number;
+  created_at_unix: number;
+  last_used_at_unix: number;
+}
+
+export interface DesktopTagView {
+  id: string;
+  name: string;
+  color_hex: string;
+  parent_id: string | null;
+  item_count: number;
+  updated_hlc: string;
+}
